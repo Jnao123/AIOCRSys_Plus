@@ -193,7 +193,15 @@ visual_model/temp/
 visual_model/results/
 
 visual_model/testphoto/
+visual_model/venv/
 .trae
 .docs
 docs
-.trae
+
+# Local package caches
+.conda-pkgs/
+.conda-localappdata/
+.downloads/
+.npm-cache/
+.pip-cache/
+fronted/front/node_modules/

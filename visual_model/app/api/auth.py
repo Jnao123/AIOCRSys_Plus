@@ -131,7 +131,10 @@ async def login(user_login: UserLogin):
         await user.save()
         
         user_data = {
-            "user_id": str(user.id),
+            # Student APIs use this value as the Student primary key. For
+            # student accounts that is the registered student number; admin
+            # and teacher accounts continue to use the User primary key.
+            "user_id": str(user.student_id or user.id),
             "username": user.username,
             "role": user.role
         }

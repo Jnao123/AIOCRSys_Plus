@@ -242,8 +242,7 @@ const currentStudent = ref(null)
 
 const filterForm = reactive({
   classId: '',
-  semester: '',
-  academicYear: ''
+  semester: ''
 })
 
 const stats = reactive({
@@ -257,10 +256,10 @@ const studentScores = ref([])
 const classOptions = ref([])
 
 const semesterOptions = ref([
-  { label: '2023-2024学年第一学期', value: '1', academicYear: '2023-2024' },
-  { label: '2023-2024学年第二学期', value: '2', academicYear: '2023-2024' },
-  { label: '2024-2025学年第一学期', value: '1', academicYear: '2024-2025' },
-  { label: '2024-2025学年第二学期', value: '2', academicYear: '2024-2025' }
+  { label: '2023-2024学年第一学期', value: '2023-2024|1' },
+  { label: '2023-2024学年第二学期', value: '2023-2024|2' },
+  { label: '2024-2025学年第一学期', value: '2024-2025|1' },
+  { label: '2024-2025学年第二学期', value: '2024-2025|2' }
 ])
 
 const pagination = reactive({
@@ -269,12 +268,17 @@ const pagination = reactive({
   total: 0
 })
 
+const getPeriodParams = () => {
+  const [academicYear, semester] = filterForm.semester ? filterForm.semester.split('|') : []
+  return { academicYear, semester }
+}
+
 const fetchClasses = async () => {
   try {
     const classes = await teacherAPI.getClasses()
     classOptions.value = classes.map(cls => ({
       label: cls.name,
-      value: cls.id
+      value: cls.name
     }))
   } catch (error) {
     console.error('获取班级列表失败:', error)
@@ -284,7 +288,8 @@ const fetchClasses = async () => {
 const fetchScoreStats = async () => {
   try {
     loading.value = true
-    const response = await teacherAPI.getClassStats(filterForm.classId)
+    const { semester, academicYear } = getPeriodParams()
+    const response = await teacherAPI.getClassStats(filterForm.classId, semester, academicYear)
     
     if (response && response.statistics) {
       stats.average = response.statistics.average_arithmetic || 0
@@ -315,11 +320,14 @@ const fetchScoreStats = async () => {
 const fetchStudentScores = async () => {
   try {
     loading.value = true
-    const response = await teacherAPI.getClassRanking(
-      filterForm.classId,
-      filterForm.semester,
-      filterForm.academicYear
-    )
+    const { semester, academicYear } = getPeriodParams()
+    const response = await teacherAPI.getClassRanking({
+      class_name: filterForm.classId,
+      semester,
+      academic_year: academicYear,
+      limit: pagination.pageSize,
+      offset: (pagination.currentPage - 1) * pagination.pageSize
+    })
     
     if (response && response.rankings) {
       studentScores.value = response.rankings
@@ -490,7 +498,7 @@ const applyFilter = async () => {
 const resetFilter = () => {
   filterForm.classId = ''
   filterForm.semester = ''
-  filterForm.academicYear = ''
+  pagination.currentPage = 1
   applyFilter()
 }
 
@@ -501,11 +509,20 @@ const refreshRankingChart = () => {
 const exportData = async () => {
   try {
     ElMessage.success('正在导出数据...')
-    await teacherAPI.exportClassRanking({
+    const { semester, academicYear } = getPeriodParams()
+    const blob = await teacherAPI.exportClassRanking({
       class_name: filterForm.classId,
-      semester: filterForm.semester,
-      academic_year: filterForm.academicYear
+      semester,
+      academic_year: academicYear
     })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `学生成绩排名_${filterForm.classId || '全部班级'}_${new Date().toISOString().slice(0, 10)}.xlsx`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.URL.revokeObjectURL(url)
     ElMessage.success('数据导出成功')
   } catch (error) {
     console.error('导出失败:', error)
@@ -520,6 +537,7 @@ const viewStudentDetail = (student) => {
 
 const handleSizeChange = (val) => {
   pagination.pageSize = val
+  pagination.currentPage = 1
   fetchStudentScores()
 }
 

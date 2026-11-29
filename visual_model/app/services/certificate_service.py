@@ -102,6 +102,11 @@ class CertificateClassificationService:
             confidence = score_result.get("confidence", 0.0)
             retrieved_rag_rules = score_result.get("rag_rules", rag_rules or [])
             rag_used = score_result.get("rag_used", bool(rag_rules))
+            details = score_result.get("details", {})
+            scoring_method = details.get("scoring_method")
+            is_exact_competition_rule = (
+                scoring_method == "deterministic_competition_rule"
+            )
 
             # Normalize category to standard A/C format
             original_category = category
@@ -120,7 +125,12 @@ class CertificateClassificationService:
 
             # If RAG returned a good score, use it directly (don't recalculate)
             if score > 0:
-                logger.info(f"Using RAG result: category={category}, score={score} (from RAG response)")
+                method_label = (
+                    "竞赛规则精确评分" if is_exact_competition_rule else "RAG智能评分"
+                )
+                logger.info(
+                    f"Using {method_label}: category={category}, score={score}"
+                )
                 scoring_rubric = self._generate_scoring_rubric(
                     category=category,
                     score=score,
@@ -131,12 +141,14 @@ class CertificateClassificationService:
                 return {
                     "category": category,
                     "score": score,  # Keep the RAG score!
-                    "reason": f"RAG智能评分{f'({original_category})' if original_category != category else ''}: {reason}",
+                    "reason": f"{method_label}{f'({original_category})' if original_category != category else ''}: {reason}",
                     "confidence": confidence,
                     "rag_rules": retrieved_rag_rules,
                     "rag_used": rag_used,
-                    "details": score_result.get("details", {}),
-                    "method": "rag",
+                    "details": details,
+                    "method": (
+                        "competition_rule" if is_exact_competition_rule else "rag"
+                    ),
                     "scoring_rubric": scoring_rubric
                 }
             
@@ -283,7 +295,7 @@ class CertificateClassificationService:
         }
         
         score_range = {
-            "A": {"min": 0.0, "max": 20.0, "description": "A类证书分数范围：0-20分"},
+            "A": {"min": 0.0, "max": 40.0, "description": "A类学科竞赛分数范围：0-40分"},
             "C": {"min": 0.0, "max": 10.0, "description": "C类证书分数范围：0-10分"}
         }
         
@@ -296,27 +308,30 @@ class CertificateClassificationService:
         scoring_criteria = []
         if category == "A":
             scoring_criteria = [
-                {"level": "国家级/国际级", "base_score": 15.0, "multiplier": "1.0-1.5"},
-                {"level": "省级", "base_score": 10.0, "multiplier": "1.0-1.5"},
-                {"level": "市级/校级", "base_score": 5.0, "multiplier": "1.0-1.5"},
-                {"award": "一等奖/特等奖", "multiplier": 1.5},
-                {"award": "二等奖", "multiplier": 1.2},
-                {"award": "三等奖", "multiplier": 1.0}
+                {"level": "国家级", "特等奖": 40.0, "一等奖": 30.0, "二等奖": 25.0, "三等奖": 20.0},
+                {"level": "省部级", "特等奖": 25.0, "一等奖": 20.0, "二等奖": 15.0, "三等奖": 10.0},
+                {"level": "市级", "特等奖": 15.0, "一等奖": 12.0, "二等奖": 10.0, "三等奖": 8.0},
+                {"level": "校级", "一等奖": 8.0, "二等奖": 6.0, "三等奖": 4.0}
             ]
         else:
             scoring_criteria = [
-                {"level": "优秀/卓越", "base_score": 5.0},
-                {"level": "良好", "base_score": 3.0},
-                {"level": "一般", "base_score": 2.0}
+                {"level": "国家级荣誉", "score": 10.0},
+                {"level": "省级荣誉", "score": 8.0},
+                {"level": "市级荣誉", "score": 6.0},
+                {"level": "校级荣誉", "score": 5.0}
             ]
         
         matched_rules = []
         for rule in rag_rules:
+            metadata = rule.get("metadata", {})
             matched_rules.append({
-                "rule_name": rule.get("name", "未命名规则"),
-                "rule_score": rule.get("score", 0),
+                "rule_name": metadata.get(
+                    "standard_name",
+                    rule.get("name", "未命名规则")
+                ),
+                "rule_score": metadata.get("score", rule.get("score", 0)),
                 "rule_category": rule.get("category", "unknown"),
-                "description": rule.get("description", "")
+                "description": rule.get("content", rule.get("description", ""))
             })
         
         return {

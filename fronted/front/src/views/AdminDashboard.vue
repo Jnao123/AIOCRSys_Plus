@@ -91,7 +91,7 @@
               <el-icon><Upload /></el-icon>
               综测规则上传
             </h2>
-            <RuleUpload />
+            <RuleUpload @uploaded="refreshData" />
           </div>
         </el-tab-pane>
 
@@ -152,9 +152,9 @@ const activeTab = ref('upload')
 const ruleDocuments = ref([])
 
 // 加载管理员数据
-const loadAdminData = async () => {
+const loadAdminData = async (force = false) => {
   // 如果已有数据，不再重复加载
-  if (ruleCount.value > 0 || totalUsers.value > 0) {
+  if (!force && (ruleCount.value > 0 || totalUsers.value > 0)) {
     return
   }
   
@@ -188,7 +188,7 @@ const loadAdminData = async () => {
     totalUsers.value = usersRes?.length || 0
     
     // 计算待审核数量（这里可能需要根据实际业务调整）
-    approvedCount.value = ruleDocuments.value.filter(doc => !doc.enabled).length
+    approvedCount.value = ruleDocuments.value.filter(doc => doc.enabled === false).length
   } catch (error) {
     console.error('加载管理员数据失败:', error)
     // 静默失败，使用默认值
@@ -202,7 +202,7 @@ const loadAdminData = async () => {
 
 // 刷新数据方法（供子组件调用）
 const refreshData = () => {
-  loadAdminData()
+  loadAdminData(true)
 }
 
 // 导航到综测配置页面

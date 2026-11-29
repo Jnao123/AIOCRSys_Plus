@@ -9,7 +9,7 @@ const router = useRouter()
 const userStore = useUserStore()
 
 // 开发模式配置
-const DISABLE_AUTH = import.meta.env.DEV && true
+const DISABLE_AUTH = import.meta.env.VITE_DISABLE_AUTH === 'true'
 
 // 角色选项
 const roleOptions = [

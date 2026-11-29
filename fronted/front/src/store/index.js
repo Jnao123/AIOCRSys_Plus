@@ -1,5 +1,13 @@
 import { defineStore } from 'pinia'
 
+const DEV_AUTH_ENABLED = import.meta.env.VITE_DISABLE_AUTH === 'true'
+
+const isUsableToken = (token) => {
+  if (!token) return false
+  if (DEV_AUTH_ENABLED && token === 'dev-token') return true
+  return token.split('.').length === 3
+}
+
 // 用户状态管理
 export const useUserStore = defineStore('user', {
   state: () => ({
@@ -56,7 +64,7 @@ export const useUserStore = defineStore('user', {
       const token = localStorage.getItem('token')
       const userInfoStr = localStorage.getItem('userInfo')
       
-      if (token && userInfoStr) {
+      if (isUsableToken(token) && userInfoStr) {
         try {
           this.userInfo = JSON.parse(userInfoStr)
           this.isAuthenticated = true
@@ -68,7 +76,11 @@ export const useUserStore = defineStore('user', {
         }
       }
       
-      this.isAuthenticated = false
+      if (token || userInfoStr) {
+        this.logout()
+      } else {
+        this.isAuthenticated = false
+      }
       return false
     },
     
@@ -84,7 +96,7 @@ export const useUserStore = defineStore('user', {
       this.isAuthenticated = true
       localStorage.setItem('userInfo', JSON.stringify(userInfo))
       // 保持token不变
-      if (!localStorage.getItem('token')) {
+      if (DEV_AUTH_ENABLED && !localStorage.getItem('token')) {
         localStorage.setItem('token', 'dev-token')
       }
     }

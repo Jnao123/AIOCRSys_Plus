@@ -261,8 +261,8 @@
         </el-row>
         <el-form-item label="状态" prop="status">
           <el-radio-group v-model="studentForm.status" :disabled="!isEditing">
-            <el-radio label="active">正常</el-radio>
-            <el-radio label="inactive">禁用</el-radio>
+            <el-radio value="active">正常</el-radio>
+            <el-radio value="inactive">禁用</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="备注" prop="remark">
@@ -333,7 +333,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Upload, Search, ArrowDown, UploadFilled } from '@element-plus/icons-vue'
-import { teacherAPI } from '@/services/api'
+import { teacherAPI, unwrapApiData } from '@/services/api'
 
 // 数据状态
 const loading = ref(false)
@@ -403,16 +403,28 @@ const fetchStudentList = async () => {
   loading.value = true
   try {
     const params = {
-      page: pagination.currentPage,
-      size: pagination.pageSize,
-      keyword: searchForm.keyword,
-      classId: searchForm.classId,
-      status: searchForm.status
+      limit: pagination.pageSize,
+      offset: (pagination.currentPage - 1) * pagination.pageSize,
+      class_name: searchForm.classId || undefined,
+      keyword: searchForm.keyword.trim() || undefined,
+      status: searchForm.status || undefined
     }
     
     const response = await teacherAPI.getStudentList(params)
-    studentList.value = response.data || []
-    pagination.total = response.total || 0
+    const data = unwrapApiData(response) || {}
+    const students = (data.students || []).map(student => ({
+      ...student,
+      studentId: student.id,
+      className: student.class_name,
+      comprehensiveScore: student.total_score ?? 0,
+      status: student.status || 'active',
+      createdAt: student.created_at || '',
+      gender: student.gender || '-',
+      email: student.email || '-',
+      phone: student.phone || '-'
+    }))
+    studentList.value = students
+    pagination.total = data.total || 0
   } catch (error) {
     console.error('获取学生列表失败:', error)
     ElMessage.error('获取学生列表失败')
@@ -425,7 +437,11 @@ const fetchStudentList = async () => {
 const fetchClassList = async () => {
   try {
     const response = await teacherAPI.getClassList()
-    classOptions.value = response.data || []
+    const data = unwrapApiData(response)
+    classOptions.value = (Array.isArray(data) ? data : []).map(item => ({
+      ...item,
+      id: item.name
+    }))
   } catch (error) {
     console.error('获取班级列表失败:', error)
     ElMessage.error('获取班级列表失败')
@@ -653,11 +669,21 @@ const handleSubmitStudent = async () => {
       try {
         if (studentForm.id) {
           // 更新学生
-          await teacherAPI.updateStudent(studentForm.id, studentForm)
+          await teacherAPI.updateStudent(studentForm.id, {
+            name: studentForm.name,
+            class_name: studentForm.classId
+          })
           ElMessage.success('更新成功')
         } else {
           // 创建学生
-          await teacherAPI.createStudent(studentForm)
+          await teacherAPI.createStudent({
+            id: studentForm.studentId,
+            name: studentForm.name,
+            class_name: studentForm.classId,
+            college: '计算机学院',
+            major: '未设置',
+            grade: studentForm.studentId.slice(0, 4) || '未设置'
+          })
           ElMessage.success('创建成功')
         }
         

@@ -3,12 +3,15 @@
 """
 管理员API路由
 """
-from fastapi import APIRouter, Depends, File, UploadFile, HTTPException
+from fastapi import APIRouter, Depends, File, Form, UploadFile, HTTPException
+import httpx
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
 
 from app.models.auth import TokenData
+from app.models.tortoise_models import User
 from app.core.auth_middleware import get_admin_user
+from app.core.security import get_password_hash
 from app.services.rag_client import get_rag_client
 from app.services.database_tortoise import DatabaseService
 from app.services.dependencies import get_db_service
@@ -19,14 +22,22 @@ from app.core.logger import logger
 router = APIRouter(prefix="/admin", tags=["管理员"])
 
 
+def _response_data(payload: Any) -> Dict[str, Any]:
+    """兼容RAG服务的直接响应与 {data: ...} 统一响应。"""
+    if isinstance(payload, dict) and isinstance(payload.get("data"), dict):
+        return payload["data"]
+    return payload if isinstance(payload, dict) else {}
+
+
 # ============================================================================
 # 综测规则管理（对接RAG系统）
 # ============================================================================
 
 @router.post("/rules/upload")
 async def upload_rule_document(
-    file: UploadFile = File(..., description="规则文档（txt/pdf/docx）"),
-    description: str = "",
+    file: UploadFile = File(..., description="规则资料（txt/pdf/docx/xlsx）"),
+    description: str = Form(default=""),
+    category: str = Form(default="comprehensive"),
     current_user: TokenData = Depends(get_admin_user)
 ):
     """管理员上传综测规则文档
@@ -36,37 +47,67 @@ async def upload_rule_document(
     try:
         logger.info(f"管理员 {current_user.username} 上传规则文档: {file.filename}")
         
-        # 保存临时文件
+        # 校验文件类型和资料类别
         import tempfile
         import os
         from pathlib import Path
-        
-        temp_dir = tempfile.gettempdir()
-        temp_file_path = os.path.join(temp_dir, f"rule_{file.filename}")
-        
-        with open(temp_file_path, "wb") as f:
-            content = await file.read()
-            f.write(content)
-        
-        # 上传到RAG系统
-        rag_client = get_rag_client()
-        result = await rag_client.upload_document(
-            file_path=temp_file_path,
-            description=description
-        )
-        
-        # 删除临时文件
+
+        original_filename = Path(file.filename or "").name
+        file_ext = Path(original_filename).suffix.lower()
+        allowed_extensions = {".txt", ".pdf", ".docx", ".xlsx"}
+        if not original_filename or file_ext not in allowed_extensions:
+            raise HTTPException(
+                status_code=400,
+                detail=f"不支持的文件类型，仅支持: {', '.join(sorted(allowed_extensions))}"
+            )
+        if category not in {"comprehensive", "competition"}:
+            raise HTTPException(status_code=400, detail="资料类别必须是 comprehensive 或 competition")
+        if category == "competition" and file_ext != ".xlsx":
+            raise HTTPException(status_code=400, detail="学科竞赛名称列表必须使用 XLSX 格式")
+        if category == "comprehensive" and file_ext == ".xlsx":
+            raise HTTPException(status_code=400, detail="综测规则请上传 PDF、DOCX 或 TXT 文件")
+
+        content = await file.read()
+        if len(content) > 50 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="文件大小不能超过50MB")
+
+        temp_file_path = None
         try:
-            os.remove(temp_file_path)
-        except:
-            pass
-        
+            with tempfile.NamedTemporaryFile(delete=False, suffix=file_ext) as temp_file:
+                temp_file.write(content)
+                temp_file_path = temp_file.name
+
+            # 上传到RAG规则目录并立即更新向量索引
+            rag_client = get_rag_client()
+            result = await rag_client.upload_document(
+                file_path=temp_file_path,
+                filename=original_filename,
+                description=description,
+                category=category
+            )
+        finally:
+            if temp_file_path:
+                try:
+                    os.remove(temp_file_path)
+                except OSError:
+                    logger.warning(f"临时规则文件清理失败: {temp_file_path}")
+
         logger.info(f"规则文档上传成功: {result}")
         return result
-        
+    except HTTPException:
+        raise
+    except httpx.HTTPStatusError as e:
+        try:
+            detail = e.response.json().get("detail", e.response.text)
+        except (ValueError, AttributeError):
+            detail = e.response.text
+        logger.error(
+            f"RAG规则服务上传失败: HTTP {e.response.status_code}, {detail}"
+        )
+        raise HTTPException(status_code=e.response.status_code, detail=detail)
     except Exception as e:
         logger.error(f"上传规则文档失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"上传规则文档失败: {str(e)}")
+        raise HTTPException(status_code=502, detail=f"RAG规则服务上传失败: {str(e)}")
 
 
 @router.get("/rules/list")
@@ -290,6 +331,12 @@ async def get_vector_db_stats(
     try:
         rag_client = get_rag_client()
         result = await rag_client.get_vector_db_stats()
+        if isinstance(result, dict):
+            result = dict(result)
+            result.setdefault("collection_count", len(result.get("collections", [])))
+            result.setdefault("total_vectors", result.get("total_documents", 0))
+            result.setdefault("storage_size", result.get("db_size_bytes", 0))
+            result.setdefault("memory_usage", 0)
         return result
     except Exception as e:
         logger.error(f"获取向量数据库统计失败: {e}", exc_info=True)
@@ -298,21 +345,19 @@ async def get_vector_db_stats(
 
 @router.post("/vector-db/reset")
 async def reset_vector_db(
-    confirm: bool = True,
-    rebuild: bool = False,
+    backup: bool = True,
     current_user: TokenData = Depends(get_admin_user)
 ):
     """重置向量数据库
     
     查询参数：
-    - confirm: 确认重置（默认true）
-    - rebuild: 是否立即重建（默认false）
+    - backup: 是否在重置前创建备份（默认true）
     """
     try:
         logger.info(f"管理员 {current_user.username} 重置向量数据库")
         
         rag_client = get_rag_client()
-        result = await rag_client.reset_vector_db(confirm=confirm, rebuild=rebuild)
+        result = await rag_client.reset_vector_db(backup=backup)
         return result
     except Exception as e:
         logger.error(f"重置向量数据库失败: {e}", exc_info=True)
@@ -328,11 +373,25 @@ async def rebuild_vector_db(
         logger.info(f"管理员 {current_user.username} 重建向量数据库")
         
         rag_client = get_rag_client()
-        result = await rag_client.rebuild_vector_db()
+        result = await rag_client.reindex_vector_db()
         return result
     except Exception as e:
         logger.error(f"重建向量数据库失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"重建向量数据库失败: {str(e)}")
+
+
+@router.post("/vector-db/reindex")
+async def reindex_vector_db(
+    current_user: TokenData = Depends(get_admin_user)
+):
+    """重新读取规则目录并生成向量索引。"""
+    try:
+        logger.info(f"管理员 {current_user.username} 重新索引向量数据库")
+        rag_client = get_rag_client()
+        return await rag_client.reindex_vector_db()
+    except Exception as e:
+        logger.error(f"重新索引向量数据库失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"重新索引向量数据库失败: {str(e)}")
 
 
 @router.post("/vector-db/clear")
@@ -393,8 +452,21 @@ async def get_rag_stats(
     """获取RAG系统统计信息"""
     try:
         rag_client = get_rag_client()
-        result = await rag_client.get_system_stats()
-        return result
+        documents_result = await rag_client.list_documents()
+        vector_result = await rag_client.get_vector_db_stats()
+        documents = _response_data(documents_result)
+        vectors = _response_data(vector_result)
+
+        document_count = documents.get("total_documents")
+        if document_count is None:
+            document_count = len(documents.get("documents", []))
+
+        return {
+            "document_count": document_count,
+            "vector_count": vectors.get("total_documents", 0),
+            "index_size": vectors.get("db_size_bytes", 0),
+            "last_modified": vectors.get("last_modified")
+        }
     except Exception as e:
         logger.error(f"获取RAG统计信息失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"获取RAG统计信息失败: {str(e)}")
@@ -527,6 +599,50 @@ async def create_user(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/users/{user_id}")
+async def update_user(
+    user_id: int,
+    user_data: Dict[str, Any],
+    current_user: TokenData = Depends(get_admin_user)
+):
+    """更新用户基本信息。"""
+    user = await User.get_or_none(id=user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="用户不存在")
+
+    allowed_fields = {
+        "username", "email", "role", "real_name", "student_id",
+        "class_id", "is_active"
+    }
+    updates = {
+        key: value
+        for key, value in user_data.items()
+        if key in allowed_fields and value is not None
+    }
+    if user_data.get("password"):
+        updates["password"] = get_password_hash(str(user_data["password"]))
+    if not updates:
+        raise HTTPException(status_code=400, detail="没有可更新的用户字段")
+
+    try:
+        await user.update_from_dict(updates)
+        await user.save()
+        return {
+            "id": str(user.id),
+            "username": user.username,
+            "email": user.email,
+            "role": user.role,
+            "real_name": user.real_name,
+            "student_id": user.student_id,
+            "class_id": user.class_id,
+            "is_active": user.is_active,
+            "message": "用户信息更新成功"
+        }
+    except Exception as e:
+        logger.error(f"更新用户失败: {e}", exc_info=True)
+        raise HTTPException(status_code=400, detail=f"更新用户失败: {str(e)}")
 
 
 @router.delete("/users/{user_id}")

@@ -150,8 +150,8 @@
         
         <el-form-item label="验证模式">
           <el-radio-group v-model="verifyForm.prefer_offline">
-            <el-radio :label="true">离线优先</el-radio>
-            <el-radio :label="false">在线优先</el-radio>
+            <el-radio :value="true">离线优先</el-radio>
+            <el-radio :value="false">在线优先</el-radio>
           </el-radio-group>
         </el-form-item>
         
@@ -277,9 +277,7 @@ import {
   Key, Document, Check, Refresh, RefreshLeft, InfoFilled, 
   FolderOpened 
 } from '@element-plus/icons-vue'
-import axios from 'axios'
-
-const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8010'
+import { licenseAPI } from '@/services/api'
 
 // 响应式数据
 const systemInfo = ref(null)
@@ -324,8 +322,7 @@ const licenseStatus = computed(() => {
 // 获取系统信息
 const getSystemInfo = async () => {
   try {
-    const response = await axios.get(`${API_BASE}/api/v1/license/system-info`)
-    systemInfo.value = response.data
+    systemInfo.value = await licenseAPI.getSystemInfo()
   } catch (error) {
     console.error('获取系统信息失败:', error)
     ElMessage.error('获取系统信息失败')
@@ -335,13 +332,13 @@ const getSystemInfo = async () => {
 // 检查持久化授权
 const checkPersistentLicense = async () => {
   try {
-    const response = await axios.get(`${API_BASE}/api/v1/license/persistent/check`)
+    const response = await licenseAPI.checkPersistent()
     persistentLicense.value = {
       checked: true,
-      ...response.data
+      ...response
     }
     
-    if (response.data.valid) {
+    if (response.valid) {
       ElMessage.success('检测到有效的持久化授权')
     }
   } catch (error) {
@@ -358,8 +355,8 @@ const checkPersistentLicense = async () => {
 const getCurrentToken = async () => {
   fetchingToken.value = true
   try {
-    const response = await axios.get(`${API_BASE}/api/v1/license/token`)
-    verifyForm.token = response.data.token
+    const response = await licenseAPI.getToken()
+    verifyForm.token = response.token
     ElMessage.success('Token获取成功')
   } catch (error) {
     console.error('获取Token失败:', error)
@@ -380,13 +377,13 @@ const verifyLicense = async () => {
     verifyResult.value = null
     
     try {
-      const response = await axios.post(`${API_BASE}/api/v1/license/verify`, {
+      const response = await licenseAPI.verify({
         license: verifyForm.license.trim(),
         token: verifyForm.token.trim(),
         prefer_offline: verifyForm.prefer_offline
       })
       
-      verifyResult.value = response.data
+      verifyResult.value = response
       ElMessage.success('授权验证成功')
       
       // 如果选择保存到持久化存储
@@ -412,7 +409,7 @@ const verifyLicense = async () => {
 // 保存到持久化存储
 const savePersistentLicense = async () => {
   try {
-    await axios.post(`${API_BASE}/api/v1/license/persistent/save`, {
+    await licenseAPI.savePersistent({
       license: verifyForm.license.trim(),
       token: verifyForm.token.trim()
     })
@@ -439,7 +436,7 @@ const clearPersistentLicense = async () => {
     )
     
     clearing.value = true
-    await axios.post(`${API_BASE}/api/v1/license/persistent/clear`)
+    await licenseAPI.clearPersistent()
     
     ElMessage.success('持久化授权已清除')
     await checkPersistentLicense()
@@ -457,8 +454,7 @@ const clearPersistentLicense = async () => {
 const refreshStorageInfo = async () => {
   fetchingStorage.value = true
   try {
-    const response = await axios.get(`${API_BASE}/api/v1/license/storage-info`)
-    storageInfo.value = response.data
+    storageInfo.value = await licenseAPI.getStorageInfo()
   } catch (error) {
     console.error('获取存储信息失败:', error)
     ElMessage.error('获取存储信息失败')

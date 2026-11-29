@@ -167,19 +167,20 @@ const loadTeacherData = async () => {
     
     // 如果有班级，默认选择第一个
     if (classList.value.length > 0) {
-      selectedClassId.value = classList.value[0].id
+      selectedClassId.value = classList.value[0].name
       
       // 获取第一个班级的学生列表
-      const students = await teacherAPI.getStudents(selectedClassId.value).catch(err => {
+      const studentResponse = await teacherAPI.getStudents(selectedClassId.value).catch(err => {
         console.warn('获取学生列表失败:', err)
-        return []
+        return { students: [], total: 0 }
       })
+      const students = studentResponse?.students || []
       
-      studentCount.value = students?.length || 0
+      studentCount.value = studentResponse?.total || students.length
       
       // 计算平均分（如果有成绩数据）
       if (students && students.length > 0) {
-        const totalScore = students.reduce((sum, student) => sum + (student.score || 0), 0)
+        const totalScore = students.reduce((sum, student) => sum + (student.total_score || 0), 0)
         avgScore.value = (totalScore / students.length).toFixed(1)
       }
     }

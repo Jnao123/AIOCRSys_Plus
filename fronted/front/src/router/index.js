@@ -3,7 +3,7 @@ import { useUserStore } from '@/store'
 import { ElMessage } from 'element-plus'
 
 // 开发模式配置：允许访问登录注册页面
-const DISABLE_AUTH = false  // 开发模式不禁用认证，允许手动登录
+const DISABLE_AUTH = import.meta.env.VITE_DISABLE_AUTH === 'true'
 
 // 路由懒加载
 const Login = () => import('../views/Login.vue')
@@ -250,7 +250,7 @@ router.beforeEach((to, from, next) => {
   document.title = to.meta.title ? `${to.meta.title} - 综测系统` : '综测系统'
   
   // 🔓 开发模式：允许访问登录页面，同时保留自动登录选项
-  if (import.meta.env.DEV) {
+  if (DISABLE_AUTH) {
     // 如果访问登录页面或忘记密码页面，直接允许访问
     if (to.path === '/login' || to.path === '/forgot-password') {
       next()

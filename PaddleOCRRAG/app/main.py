@@ -4,7 +4,7 @@ RAG系统主入口模块
 """
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 import os
 import sys
@@ -27,6 +27,8 @@ setup_logging(
 logger = get_logger(__name__)
 
 _vector_db_ready = False
+_vector_db_loading = False
+_vector_db_error = None
 
 def log_startup_info():
     """记录启动信息"""
@@ -40,18 +42,27 @@ def log_startup_info():
 
 def init_vector_db_async():
     """异步初始化向量数据库"""
-    global _vector_db_ready
+    global _vector_db_ready, _vector_db_loading, _vector_db_error
+    if _vector_db_ready or _vector_db_loading:
+        return
+
+    _vector_db_loading = True
+    _vector_db_error = None
     try:
         logger.info("[后台任务] 开始加载向量数据库...")
         from app.rag.vector_db.vector_db import get_vector_db
         vdb = get_vector_db()
-        if vdb is not None:
-            doc_count = vdb.count()
-            logger.info(f"[后台任务] 向量数据库加载完成，文档数: {doc_count}")
+        if vdb is None or vdb.client is None or vdb.collection is None:
+            raise RuntimeError("向量数据库客户端或集合初始化失败")
+        doc_count = vdb.count()
+        logger.info(f"[后台任务] 向量数据库加载完成，文档数: {doc_count}")
         _vector_db_ready = True
     except Exception as e:
-        logger.warning(f"[后台任务] 向量数据库加载失败: {e}")
-        logger.warning("[后台任务] 服务将以无向量数据库模式运行")
+        _vector_db_ready = False
+        _vector_db_error = str(e)
+        logger.error(f"[后台任务] 向量数据库加载失败: {e}", exc_info=True)
+    finally:
+        _vector_db_loading = False
 
 def init_application():
     """初始化应用程序"""
@@ -88,9 +99,10 @@ def init_application():
             logger.error(traceback.format_exc())
             raise
         
-        logger.info("向量数据库将在后台异步加载...")
-        db_thread = threading.Thread(target=init_vector_db_async, daemon=True)
-        db_thread.start()
+        # The vector database is started from FastAPI's startup event, after
+        # every API module has been imported. This avoids concurrent imports
+        # leaving app.rag.vector_db in a partially initialized state.
+        logger.info("向量数据库将在API路由加载完成后初始化...")
         
         logger.info("=" * 60)
         logger.info("应用程序初始化完成，服务已就绪")
@@ -194,12 +206,19 @@ async def root():
 @app.get("/health")
 async def health_check():
     """健康检查端点"""
-    return {
-        "status": "healthy",
-        "service": "RAG系统",
-        "version": "1.0.0",
-        "timestamp": datetime.now().isoformat()
-    }
+    healthy = bool(init_result and _vector_db_ready)
+    return JSONResponse(
+        status_code=200 if healthy else 503,
+        content={
+            "status": "healthy" if healthy else "starting" if _vector_db_loading else "unhealthy",
+            "service": "RAG系统",
+            "version": "1.0.0",
+            "vector_db_ready": _vector_db_ready,
+            "vector_db_loading": _vector_db_loading,
+            "error": _vector_db_error,
+            "timestamp": datetime.now().isoformat()
+        }
+    )
 
 @app.get("/test")
 async def test_page():
@@ -212,6 +231,8 @@ async def test_page():
 @app.on_event("startup")
 async def startup_event():
     """应用启动事件"""
+    db_thread = threading.Thread(target=init_vector_db_async, daemon=True)
+    db_thread.start()
     logger.info("=" * 60)
     logger.info("FastAPI应用启动完成")
     logger.info(f"服务地址: http://127.0.0.1:8010")

@@ -9,7 +9,9 @@ from pathlib import Path
 import os
 
 from app.models.auth import TokenData
+from app.models.tortoise_models import User
 from app.core.auth_middleware import get_teacher_user, get_teacher_or_admin
+from app.core.security import get_password_hash
 from app.services.database_tortoise import DatabaseService
 from app.services.dependencies import get_db_service
 from app.services.upload_service import get_upload_service, UploadService
@@ -589,6 +591,8 @@ async def analyze_scores(
 async def list_students(
     class_name: Optional[str] = None,
     grade: Optional[str] = None,
+    keyword: Optional[str] = None,
+    status: Optional[str] = None,
     limit: int = 100,
     offset: int = 0,
     current_user: TokenData = Depends(get_teacher_or_admin),
@@ -603,32 +607,229 @@ async def list_students(
     - offset: 偏移量
     """
     try:
-        students = await db_service.get_students(
+        all_students = await db_service.get_students(
             class_name=class_name,
-            grade=grade,
-            limit=limit,
-            offset=offset
+            grade=grade
         )
+        if keyword:
+            normalized_keyword = keyword.strip().lower()
+            all_students = [
+                student for student in all_students
+                if normalized_keyword in student.id.lower() or normalized_keyword in student.name.lower()
+            ]
+
+        all_student_ids = [student.id for student in all_students]
+        users = await User.filter(student_id__in=all_student_ids) if all_student_ids else []
+        users_by_student_id = {user.student_id: user for user in users}
+        if status in {"active", "inactive"}:
+            expected_active = status == "active"
+            all_students = [
+                student for student in all_students
+                if (users_by_student_id.get(student.id).is_active if users_by_student_id.get(student.id) else True)
+                == expected_active
+            ]
+
+        total_students = len(all_students)
+        students = all_students[offset:offset + limit]
         
         student_list = []
         for student in students:
+            user = users_by_student_id.get(student.id)
             student_list.append({
                 "id": student.id,
                 "name": student.name,
                 "college": student.college,
                 "major": student.major,
                 "class_name": student.class_name,
-                "grade": student.grade
+                "grade": student.grade,
+                "total_score": student.total_score,
+                "email": user.email if user else None,
+                "status": "active" if not user or user.is_active else "inactive",
+                "created_at": student.created_at.isoformat() if student.created_at else None
             })
         
         return {
-            "total": len(student_list),
+            "total": total_students,
             "students": student_list
         }
     
     except Exception as e:
         logger.error(f"获取学生列表失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"获取学生列表失败: {str(e)}")
+
+
+@router.get("/students/export")
+async def export_students(
+    class_name: Optional[str] = None,
+    grade: Optional[str] = None,
+    current_user: TokenData = Depends(get_teacher_or_admin),
+    db_service: DatabaseService = Depends(get_db_service)
+):
+    """按当前筛选条件导出学生列表。"""
+    students = await db_service.get_students(class_name=class_name, grade=grade)
+    if not students:
+        raise HTTPException(status_code=404, detail="暂无学生数据可导出")
+
+    import io
+    import pandas as pd
+    from fastapi.responses import StreamingResponse
+
+    rows = [{
+        "学号": student.id,
+        "姓名": student.name,
+        "学院": student.college,
+        "专业": student.major,
+        "班级": student.class_name,
+        "年级": student.grade,
+        "综合成绩": student.total_score
+    } for student in students]
+    output = io.BytesIO()
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        pd.DataFrame(rows).to_excel(writer, sheet_name="学生列表", index=False)
+    output.seek(0)
+    return StreamingResponse(
+        output,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename=students.xlsx"}
+    )
+
+
+@router.get("/students/{student_id}")
+async def get_student_detail(
+    student_id: str,
+    current_user: TokenData = Depends(get_teacher_or_admin),
+    db_service: DatabaseService = Depends(get_db_service)
+):
+    student = await db_service.get_student(student_id)
+    if not student:
+        raise HTTPException(status_code=404, detail=f"学生不存在: {student_id}")
+    user = await User.filter(student_id=student_id).first()
+    return {
+        "id": student.id,
+        "name": student.name,
+        "college": student.college,
+        "major": student.major,
+        "class_name": student.class_name,
+        "grade": student.grade,
+        "total_score": student.total_score,
+        "email": user.email if user else None,
+        "status": "active" if not user or user.is_active else "inactive",
+        "created_at": student.created_at.isoformat() if student.created_at else None
+    }
+
+
+@router.post("/students", status_code=201)
+async def create_student(
+    student_data: Dict[str, Any],
+    current_user: TokenData = Depends(get_teacher_or_admin),
+    db_service: DatabaseService = Depends(get_db_service)
+):
+    student_id = str(student_data.get("id") or student_data.get("studentId") or "").strip()
+    name = str(student_data.get("name") or "").strip()
+    class_name = str(student_data.get("class_name") or student_data.get("classId") or "").strip()
+    if not student_id or not name or not class_name:
+        raise HTTPException(status_code=400, detail="学号、姓名和班级不能为空")
+
+    student = await db_service.create_student(
+        id=student_id,
+        name=name,
+        college=str(student_data.get("college") or "计算机学院"),
+        major=str(student_data.get("major") or "未设置"),
+        class_name=class_name,
+        grade=str(student_data.get("grade") or student_id[:4] or "未设置"),
+        total_score=float(student_data.get("total_score") or 0)
+    )
+    user = await User.filter(student_id=student_id).first()
+    if not user:
+        try:
+            await User.create(
+                username=student_id,
+                password=get_password_hash(str(student_data.get("password") or "123456")),
+                role="student",
+                student_id=student_id,
+                real_name=name,
+                class_id=class_name,
+                email=student_data.get("email") or None,
+                is_active=True
+            )
+        except Exception:
+            await db_service.delete_student(student_id)
+            raise
+    return {
+        "id": student.id,
+        "name": student.name,
+        "status": "active",
+        "message": "学生创建成功，初始密码为123456"
+    }
+
+
+@router.put("/students/{student_id}")
+async def update_student(
+    student_id: str,
+    student_data: Dict[str, Any],
+    current_user: TokenData = Depends(get_teacher_or_admin),
+    db_service: DatabaseService = Depends(get_db_service)
+):
+    allowed_fields = {"name", "college", "major", "class_name", "grade", "total_score"}
+    updates = {key: value for key, value in student_data.items() if key in allowed_fields and value is not None}
+    if "classId" in student_data and student_data["classId"]:
+        updates["class_name"] = student_data["classId"]
+    if not updates:
+        raise HTTPException(status_code=400, detail="没有可更新的学生字段")
+    if not await db_service.update_student(student_id, **updates):
+        raise HTTPException(status_code=404, detail=f"学生不存在: {student_id}")
+    user = await User.filter(student_id=student_id).first()
+    if user:
+        if "name" in updates:
+            user.real_name = updates["name"]
+        if "class_name" in updates:
+            user.class_id = updates["class_name"]
+        if student_data.get("email") is not None:
+            user.email = student_data["email"] or None
+        await user.save()
+    return {"id": student_id, "message": "学生信息更新成功"}
+
+
+@router.delete("/students/{student_id}")
+async def delete_student(
+    student_id: str,
+    current_user: TokenData = Depends(get_teacher_or_admin),
+    db_service: DatabaseService = Depends(get_db_service)
+):
+    if not await db_service.delete_student(student_id):
+        raise HTTPException(status_code=404, detail=f"学生不存在: {student_id}")
+    await User.filter(student_id=student_id).delete()
+    return {"id": student_id, "message": "学生删除成功"}
+
+
+@router.post("/students/{student_id}/reset-password")
+async def reset_student_password(
+    student_id: str,
+    current_user: TokenData = Depends(get_teacher_or_admin)
+):
+    user = await User.filter(student_id=student_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail=f"未找到学号 {student_id} 对应的登录用户")
+    user.password = get_password_hash("123456")
+    await user.save(update_fields=["password", "updated_at"])
+    return {"student_id": student_id, "message": "密码已重置为123456"}
+
+
+@router.patch("/students/{student_id}/status")
+async def update_student_status(
+    student_id: str,
+    status_data: Dict[str, Any],
+    current_user: TokenData = Depends(get_teacher_or_admin)
+):
+    status_value = status_data.get("status")
+    if status_value not in {"active", "inactive"}:
+        raise HTTPException(status_code=400, detail="状态必须是 active 或 inactive")
+    user = await User.filter(student_id=student_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail=f"未找到学号 {student_id} 对应的登录用户")
+    user.is_active = status_value == "active"
+    await user.save(update_fields=["is_active", "updated_at"])
+    return {"student_id": student_id, "status": status_value, "message": "学生状态更新成功"}
 
 
 @router.get("/students/{student_id}/scores")
@@ -827,9 +1028,13 @@ async def get_class_ranking(
                 "student_id": score.student_id,
                 "student_name": score.student_name,
                 "class_name": score.class_name,
+                "total_score": score.total_score,
                 "arithmetic_average": score.arithmetic_average,
                 "weighted_average": score.weighted_average,
-                "average_gpa": score.average_gpa
+                "average_gpa": score.average_gpa,
+                "pass_rate": score.pass_rate,
+                "course_count": score.course_count,
+                "failed_course_count": score.failed_course_count
             })
         
         total = len(rankings)

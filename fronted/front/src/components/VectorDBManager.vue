@@ -231,7 +231,7 @@ import {
   DataAnalysis, Refresh, Tools, RefreshRight, Delete, 
   InfoFilled, Document, Warning 
 } from '@element-plus/icons-vue'
-import { adminAPI } from '@/services/api'
+import { adminAPI, unwrapApiData } from '@/services/api'
 
 const loading = ref(false)
 const reindexing = ref(false)
@@ -282,7 +282,7 @@ const loadStats = async () => {
   loading.value = true
   try {
     const response = await adminAPI.getVectorDBStats()
-    const data = response.data || response
+    const data = unwrapApiData(response) || {}
     
     Object.assign(stats, {
       db_path: data.db_path || '',
@@ -321,7 +321,7 @@ const handleReindex = async () => {
     addLog('开始重新索引...', 'info')
     
     const response = await adminAPI.reindexVectorDB()
-    const result = response.data || response
+    const result = unwrapApiData(response) || {}
     
     ElMessage.success({
       message: `重新索引成功！共${result.total_documents || 0}个文档`,
@@ -360,7 +360,7 @@ const handleClear = async () => {
     addLog('开始清空向量数据...', 'info')
     
     const response = await adminAPI.clearVectorDB()
-    const result = response.data || response
+    const result = unwrapApiData(response) || {}
     
     ElMessage.success({
       message: `清空成功！清除${result.cleared_documents || 0}个文档，释放${result.cleared_size_bytes ? formatSize(result.cleared_size_bytes) : '0 B'}`,
@@ -401,7 +401,7 @@ const handleReset = async () => {
     addLog('开始重置向量数据库...', 'info')
     
     const response = await adminAPI.resetVectorDB(backupBeforeReset.value)
-    const result = response.data || response
+    const result = unwrapApiData(response) || {}
     
     let message = '向量数据库已重置'
     if (result.backup_path) {

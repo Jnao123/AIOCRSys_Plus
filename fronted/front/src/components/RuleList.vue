@@ -105,7 +105,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus, Search } from '@element-plus/icons-vue'
-import { adminAPI } from '@/services/api'
+import { adminAPI, unwrapApiData } from '@/services/api'
 
 const searchQuery = ref('')
 const filterStatus = ref('')
@@ -159,13 +159,14 @@ const fetchRules = async () => {
       status: filterStatus.value
     })
     
-    const rulesData = response.data?.documents || response.documents || response.rules || []
-    const total = response.data?.total || response.total || rulesData.length
+    const data = unwrapApiData(response) || {}
+    const rulesData = data.documents || data.rules || []
+    const total = data.total_documents ?? data.total ?? rulesData.length
     
     if (rulesData && Array.isArray(rulesData)) {
       rules.value = rulesData.map(rule => ({
-        id: rule.id || rule.doc_id || rule.document_id,
-        name: rule.name || rule.filename || rule.title,
+        id: rule.id || rule.doc_id || rule.document_id || rule.source_file,
+        name: rule.name || rule.filename || rule.title || rule.source_file,
         academicYear: rule.academic_year || rule.academicYear || '',
         college: rule.college || rule.metadata?.college || '',
         status: rule.enabled === false ? 'inactive' : 'active',
@@ -208,7 +209,7 @@ const toggleRuleStatus = async (row) => {
     
     row.updating = true
     
-    await adminAPI.updateRule(row.id, { status: newStatus })
+    await adminAPI.updateRuleStatus(row.id, newStatus === 'active')
     
     row.status = newStatus
     ElMessage.success(`${action}成功`)

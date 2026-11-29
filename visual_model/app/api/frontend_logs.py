@@ -23,7 +23,7 @@ except ImportError:
 FRONTEND_LOG_DIR = PROJECT_ROOT / "logs" / "frontend"
 
 logger = get_logger(__name__)
-router = APIRouter(prefix="/api/v1/logs", tags=["日志"])
+router = APIRouter(prefix="/logs", tags=["日志"])
 
 _log_lock = threading.Lock()
 

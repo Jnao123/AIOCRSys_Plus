@@ -55,7 +55,7 @@
 <script>
 import { ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { adminAPI } from '@/services/api'
+import { adminAPI, unwrapApiData } from '@/services/api'
 
 export default {
   name: 'SystemMonitor',
@@ -67,8 +67,20 @@ export default {
     // 获取RAG系统统计
     const getRAGStats = async () => {
       try {
-        const response = await adminAPI.getRAGStats()
-        ragStats.value = response
+        const [statsResponse, documentsResponse, vectorResponse] = await Promise.all([
+          adminAPI.getRAGStats(),
+          adminAPI.getRuleDocuments(),
+          adminAPI.getVectorDBStats()
+        ])
+        const stats = unwrapApiData(statsResponse) || {}
+        const documents = unwrapApiData(documentsResponse) || {}
+        const vector = unwrapApiData(vectorResponse) || {}
+
+        ragStats.value = {
+          document_count: documents.total_documents ?? documents.documents?.length ?? stats.document_count ?? 0,
+          vector_count: vector.total_documents ?? stats.vector_count ?? stats.total_documents ?? 0,
+          index_size: vector.db_size_bytes ?? stats.index_size_bytes ?? stats.index_size ?? 0
+        }
       } catch (error) {
         ElMessage.error('获取RAG统计信息失败: ' + error.message)
       }
@@ -78,7 +90,7 @@ export default {
     const getRAGHealth = async () => {
       try {
         const response = await adminAPI.ragHealthCheck()
-        ragHealth.value = response
+        ragHealth.value = unwrapApiData(response) || response
       } catch (error) {
         ElMessage.error('获取RAG健康状态失败: ' + error.message)
       }
@@ -88,7 +100,13 @@ export default {
     const getVectorDBStats = async () => {
       try {
         const response = await adminAPI.getVectorDBStats()
-        vectorDBStats.value = response
+        const data = unwrapApiData(response) || {}
+        vectorDBStats.value = {
+          collection_count: data.collection_count ?? data.collections?.length ?? 0,
+          total_vectors: data.total_vectors ?? data.total_documents ?? 0,
+          storage_size: data.storage_size ?? data.db_size_bytes ?? 0,
+          memory_usage: data.memory_usage ?? 0
+        }
       } catch (error) {
         ElMessage.error('获取向量数据库统计失败: ' + error.message)
       }
@@ -106,6 +124,7 @@ export default {
     
     // 格式化大小
     const formatSize = (bytes) => {
+      if (typeof bytes === 'string') return bytes
       if (!bytes) return '0 B'
       const k = 1024
       const sizes = ['B', 'KB', 'MB', 'GB', 'TB']

@@ -6,6 +6,7 @@ RAG综测计算系统HTTP客户端
 from typing import Dict, Any, List, Optional
 import httpx
 from pathlib import Path
+from urllib.parse import quote
 
 from app.core.logger import logger
 from config import settings
@@ -207,7 +208,9 @@ class RAGClient:
     async def upload_document(
         self,
         file_path: str,
-        description: str = ""
+        description: str = "",
+        category: str = "comprehensive",
+        filename: Optional[str] = None
     ) -> Dict[str, Any]:
         """上传规则文档
         
@@ -218,22 +221,30 @@ class RAGClient:
         Returns:
             上传结果
         """
-        url = f"{self.base_url}{self.api_prefix}/documents/upload"
+        url = f"{self.base_url}{self.api_prefix}/vector-db/documents/upload"
         
         try:
-            async with httpx.AsyncClient(timeout=60.0) as client:
+            # 规则文档上传会同步完成解析、切片和向量写入，大文件可能明显
+            # 超过普通 API 的 30/60 秒超时，给该链路单独保留处理时间。
+            async with httpx.AsyncClient(timeout=300.0) as client:
                 with open(file_path, 'rb') as f:
-                    files = {'file': (Path(file_path).name, f, 'application/octet-stream')}
-                    data = {'description': description}
+                    upload_filename = filename or Path(file_path).name
+                    files = {'file': (upload_filename, f, 'application/octet-stream')}
+                    data = {'description': description, 'category': category}
                     response = await client.post(url, files=files, data=data)
-                    if response.status_code == 404:
-                        logger.warning(f"文档上传API不存在 (404): {url}")
-                        return {"success": False, "message": "文档服务暂时不可用"}
                     response.raise_for_status()
                     return response.json()
+        except httpx.HTTPStatusError as e:
+            detail = e.response.text
+            try:
+                detail = e.response.json().get("detail", detail)
+            except (ValueError, AttributeError):
+                pass
+            logger.error(f"上传RAG文档失败: HTTP {e.response.status_code}, {detail}")
+            raise
         except Exception as e:
-            logger.warning(f"上传RAG文档失败: {e}")
-            return {"success": False, "message": "文档服务暂时不可用"}
+            logger.error(f"上传RAG文档失败: {e}")
+            raise
     
     async def list_documents(self, enabled_only: bool = False) -> Dict[str, Any]:
         """获取文档列表
@@ -244,7 +255,7 @@ class RAGClient:
         Returns:
             文档列表
         """
-        url = f"{self.base_url}{self.api_prefix}/documents"
+        url = f"{self.base_url}{self.api_prefix}/vector-db/documents"
         params = {"enabled_only": enabled_only}
         
         try:
@@ -273,12 +284,13 @@ class RAGClient:
         Returns:
             更新结果
         """
-        url = f"{self.base_url}{self.api_prefix}/documents/{doc_id}/status"
-        data = {"enabled": enabled}
+        encoded_doc_id = quote(doc_id, safe="")
+        url = f"{self.base_url}{self.api_prefix}/vector-db/documents/{encoded_doc_id}/status"
+        params = {"enabled": enabled}
         
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.patch(url, json=data)
+                response = await client.patch(url, params=params)
                 if response.status_code == 404:
                     logger.warning(f"文档状态更新API不存在 (404): {url}")
                     return {"success": False, "message": "文档服务暂时不可用"}
@@ -302,7 +314,8 @@ class RAGClient:
         Returns:
             删除结果
         """
-        url = f"{self.base_url}{self.api_prefix}/documents/{doc_id}"
+        encoded_doc_id = quote(doc_id, safe="")
+        url = f"{self.base_url}{self.api_prefix}/vector-db/documents/{encoded_doc_id}"
         params = {"delete_file": delete_file}
         
         try:
@@ -478,27 +491,22 @@ class RAGClient:
     
     async def reset_vector_db(
         self,
-        confirm: bool = True,
-        rebuild: bool = False
+        backup: bool = True
     ) -> Dict[str, Any]:
         """重置向量数据库
         
         Args:
-            confirm: 确认重置
-            rebuild: 是否立即重建
+            backup: 是否在重置前备份
             
         Returns:
             重置结果
         """
         url = f"{self.base_url}{self.api_prefix}/vector-db/reset"
-        data = {
-            "confirm": confirm,
-            "rebuild": rebuild
-        }
+        params = {"backup": backup}
         
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:
-                response = await client.post(url, json=data)
+                response = await client.post(url, params=params)
                 if response.status_code == 404:
                     logger.warning(f"向量数据库重置API不存在 (404): {url}")
                     return {"success": False, "message": "向量数据库服务暂时不可用"}
@@ -510,7 +518,11 @@ class RAGClient:
     
     async def rebuild_vector_db(self) -> Dict[str, Any]:
         """重建向量数据库"""
-        url = f"{self.base_url}{self.api_prefix}/system/vector_db/rebuild"
+        return await self.reindex_vector_db()
+
+    async def reindex_vector_db(self) -> Dict[str, Any]:
+        """从规则目录重新生成全部向量索引"""
+        url = f"{self.base_url}{self.api_prefix}/vector-db/reindex"
         
         try:
             async with httpx.AsyncClient(timeout=60.0) as client:

@@ -25,8 +25,8 @@ if 'DISABLE_MODEL_SOURCE_CHECK' not in os.environ:
 try:
     from paddleocr import PaddleOCR
     PADDLE_OCR_AVAILABLE = True
-except ImportError:
-    logger.warning("PaddleOCR未安装，OCR功能将不可用")
+except ImportError as exc:
+    logger.warning(f"PaddleOCR或其依赖导入失败，OCR功能将不可用: {exc}")
     PADDLE_OCR_AVAILABLE = False
     PaddleOCR = None
 

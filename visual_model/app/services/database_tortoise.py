@@ -1338,6 +1338,14 @@ class DatabaseService:
             DatabaseException: 创建失败
         """
         try:
+            # OCR may return the entire document as a title. Keep bounded database
+            # fields valid while preserving the complete OCR payload below.
+            title = self._fit_certificate_text(title, 255, "title")
+            level = self._fit_certificate_text(level, 50, "level")
+            issuer = self._fit_certificate_text(issuer, 255, "issuer")
+            issue_date = self._fit_certificate_text(issue_date, 50, "issue_date")
+            filename = self._fit_certificate_text(filename, 255, "filename")
+
             certificate = await Certificate.create(
                 student_id=student_id,
                 file_id=file_id,
@@ -1360,6 +1368,24 @@ class DatabaseService:
         except Exception as e:
             logger.error(f"创建证书记录失败: {e}", exc_info=True)
             raise DatabaseException(f"创建证书记录失败: {str(e)}")
+
+    @staticmethod
+    def _fit_certificate_text(value: Optional[str], max_length: int, field_name: str) -> Optional[str]:
+        """Return a value safe for a bounded certificate column.
+
+        OCR output is retained in ``raw_text``/``certificate_info``; truncating
+        these display/index fields prevents a malformed recognition result from
+        aborting the whole upload transaction.
+        """
+        if value is None:
+            return None
+        value = str(value)
+        if len(value) <= max_length:
+            return value
+        logger.warning(
+            f"证书字段 {field_name} 超过 {max_length} 字符，已截断（原长度={len(value)}）"
+        )
+        return value[:max_length]
 
     async def get_certificates(
         self,

@@ -18,7 +18,10 @@ langchain-text-splitters==1.0.0
 # 注意: chromadb需要C++编译工具(Visual C++ Build Tools)
 # Windows用户请先安装: https://visualstudio.microsoft.com/visual-cpp-build-tools/
 # 或使用conda安装: conda install -c conda-forge chromadb
+numpy>=1.26,<2.0
 chromadb>=0.4.22,<0.5.0
+# ChromaDB 0.4.x still calls the pre-6.0 PostHog capture signature.
+posthog>=2.4,<6.0
 
 # 数据验证
 pydantic==2.11.10

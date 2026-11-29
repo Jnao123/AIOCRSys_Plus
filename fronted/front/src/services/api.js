@@ -101,6 +101,20 @@ const setupInterceptors = (instance, name = 'API') => {
 setupInterceptors(api, 'Main API')
 setupInterceptors(ragApi, 'RAG API')
 
+// Axios 响应拦截器已经去掉了 HTTP 响应外层；部分后端接口还会再包一层
+// { success, data, message }。页面统一通过此函数兼容两种返回结构。
+export const unwrapApiData = (response) => {
+  if (
+    response !== null &&
+    typeof response === 'object' &&
+    !Array.isArray(response) &&
+    Object.prototype.hasOwnProperty.call(response, 'data')
+  ) {
+    return response.data
+  }
+  return response
+}
+
 const formatBackendError = (data) => {
   if (!data) return null
   
@@ -315,6 +329,16 @@ export const authAPI = {
     })
 }
 
+export const licenseAPI = {
+  getSystemInfo: () => api.get('/v1/license/system-info'),
+  checkPersistent: () => api.get('/v1/license/persistent/check'),
+  getToken: () => api.get('/v1/license/token'),
+  verify: (data) => api.post('/v1/license/verify', data),
+  savePersistent: (data) => api.post('/v1/license/persistent/save', data),
+  clearPersistent: () => api.post('/v1/license/persistent/clear'),
+  getStorageInfo: () => api.get('/v1/license/storage-info')
+}
+
 export const studentAPI = {
   uploadCertificate: (file, onProgress) => {
     const formData = new FormData()
@@ -411,7 +435,7 @@ export const teacherAPI = {
     })
   },
   
-  getStudents: (classId) => api.get(API_ENDPOINTS.TEACHER.STUDENTS, { params: { class_id: classId } }),
+  getStudents: (className) => api.get(API_ENDPOINTS.TEACHER.STUDENTS, { params: { class_name: className } }),
   getStudentScores: (studentId) => api.get(`${API_ENDPOINTS.TEACHER.STUDENTS}/${studentId}/scores`),
   getClasses: () => api.get(API_ENDPOINTS.TEACHER.CLASSES),
   getClassList: () => api.get(API_ENDPOINTS.TEACHER.CLASSES),
@@ -423,30 +447,54 @@ export const teacherAPI = {
   deleteStudent: (studentId) => api.delete(`${API_ENDPOINTS.TEACHER.STUDENTS}/${studentId}`),
   resetStudentPassword: (studentId) => api.post(`${API_ENDPOINTS.TEACHER.STUDENTS}/${studentId}/reset-password`),
   updateStudentStatus: (studentId, status) => api.patch(`${API_ENDPOINTS.TEACHER.STUDENTS}/${studentId}/status`, { status }),
-  importStudents: (formData) => api.post(`${API_ENDPOINTS.TEACHER.STUDENTS}/import`, formData, {
+  importStudents: (formData) => api.post('/v1/data-import/excel', formData, {
     headers: { 'Content-Type': 'multipart/form-data' }
   }),
   exportStudents: (params) => api.get(`${API_ENDPOINTS.TEACHER.STUDENTS}/export`, { params, responseType: 'blob' }),
   
-  getClassStats: (classId) => api.get(API_ENDPOINTS.TEACHER.CLASS_STATS, { params: { class_id: classId } }),
-  getClassRanking: (classId) => api.get(API_ENDPOINTS.TEACHER.CLASS_RANKING, { params: { class_id: classId } }),
+  getClassStats: (className, semester, academicYear) => api.get(API_ENDPOINTS.TEACHER.CLASS_STATS, {
+    params: {
+      class_name: className,
+      semester,
+      academic_year: academicYear
+    }
+  }),
+  getClassRanking: (classNameOrParams, semester, academicYear) => {
+    const params = typeof classNameOrParams === 'object' && classNameOrParams !== null
+      ? {
+          class_name: classNameOrParams.class_name || classNameOrParams.className || classNameOrParams.class_id,
+          semester: classNameOrParams.semester,
+          academic_year: classNameOrParams.academic_year || classNameOrParams.academicYear,
+          limit: classNameOrParams.limit,
+          offset: classNameOrParams.offset
+        }
+      : {
+          class_name: classNameOrParams,
+          semester,
+          academic_year: academicYear
+        }
+    return api.get(API_ENDPOINTS.TEACHER.CLASS_RANKING, { params })
+  },
   
   getScoreDistribution: (params) => api.get('/v1/teacher/analysis/distribution', { params }),
   getSubjectComparison: (params) => api.get('/v1/teacher/analysis/subject-comparison', { params }),
   getScoreTrend: (params) => api.get('/v1/teacher/analysis/trend', { params }),
   getClassComparison: (params) => api.get('/v1/teacher/analysis/class-comparison', { params }),
   getScoreCorrelation: (params) => api.get('/v1/teacher/analysis/correlation', { params }),
-  getStudentScoreDetail: (studentId) => api.get(`${API_ENDPOINTS.TEACHER.STUDENTS}/${studentId}/score-detail`),
+  getStudentScoreDetail: (studentId) => api.get(`${API_ENDPOINTS.TEACHER.STUDENTS}/${studentId}/scores`),
   exportAnalysisData: (params) => api.get('/v1/teacher/analysis/export', { params, responseType: 'blob' }),
   
-  getClassStudentRanking: (classId) => api.get(`${API_ENDPOINTS.TEACHER.CLASSES}/${classId}/student-ranking`),
+  getClassStudentRanking: (className) => api.get(API_ENDPOINTS.TEACHER.CLASS_RANKING, {
+    params: { class_name: className }
+  }),
   exportClassRanking: (params) => api.get(`${API_ENDPOINTS.TEACHER.CLASSES}/ranking/export`, { params, responseType: 'blob' })
 }
 
 export const adminAPI = {
-  uploadRuleDocument: (file, description, onProgress) => {
+  uploadRuleDocument: (file, description, onProgress, category = 'comprehensive') => {
     const formData = new FormData()
     formData.append('file', file)
+    formData.append('category', category)
     if (description) {
       formData.append('description', description)
     }
@@ -459,18 +507,30 @@ export const adminAPI = {
           onProgress(percentCompleted)
         }
       },
-      timeout: 60000,
+      // 后端会同步解析文档并重建对应向量索引，不能沿用普通请求的短超时。
+      timeout: 300000,
       ...createRetryConfig({}, 2, 2000)
     })
   },
   
   getRuleDocuments: (enabledOnly = false) => api.get(API_ENDPOINTS.ADMIN.RULES_LIST, { params: { enabled_only: enabledOnly } }),
-  updateRuleStatus: (docId, enabled) => api.patch(`${API_ENDPOINTS.ADMIN.RULES_UPLOAD.replace('/upload', '')}/${docId}/status`, { enabled }),
-  deleteRuleDocument: (docId, deleteFile = false) => api.delete(`${API_ENDPOINTS.ADMIN.RULES_UPLOAD.replace('/upload', '')}/${docId}`, { params: { delete_file: deleteFile } }),
+  updateRuleStatus: (docId, enabled) => api.patch(
+    `${API_ENDPOINTS.ADMIN.RULES_UPLOAD.replace('/upload', '')}/${encodeURIComponent(docId)}/status`,
+    null,
+    { params: { enabled } }
+  ),
+  deleteRuleDocument: (docId, deleteFile = false) => api.delete(
+    `${API_ENDPOINTS.ADMIN.RULES_UPLOAD.replace('/upload', '')}/${encodeURIComponent(docId)}`,
+    { params: { delete_file: deleteFile } }
+  ),
   
   getRules: (params) => api.get(API_ENDPOINTS.ADMIN.RULES_LIST, { params }),
-  updateRule: (ruleId, data) => api.patch(`${API_ENDPOINTS.ADMIN.RULES_UPLOAD.replace('/upload', '')}/${ruleId}`, data),
-  deleteRule: (ruleId) => api.delete(`${API_ENDPOINTS.ADMIN.RULES_UPLOAD.replace('/upload', '')}/${ruleId}`),
+  updateRule: (ruleId, data) => api.patch(
+    `${API_ENDPOINTS.ADMIN.RULES_UPLOAD.replace('/upload', '')}/${encodeURIComponent(ruleId)}/status`,
+    null,
+    { params: { enabled: data.enabled ?? data.status === 'active' } }
+  ),
+  deleteRule: (ruleId) => api.delete(`${API_ENDPOINTS.ADMIN.RULES_UPLOAD.replace('/upload', '')}/${encodeURIComponent(ruleId)}`),
   
   getAIConfig: () => api.get(API_ENDPOINTS.ADMIN.AI_CONFIG),
   updateAIConfig: (config) => api.put(API_ENDPOINTS.ADMIN.AI_CONFIG, config),
@@ -926,7 +986,7 @@ export const fileManagementAPI = {
     }),
   
   downloadResult: (fileId, options = {}) => 
-    api.get(`/v1/file/download-result/${fileId}`, {
+    api.get(`/v1/file/download/result/${fileId}`, {
       params: {
         user_id: options.user_id,
         user_type: options.user_type || 'student'

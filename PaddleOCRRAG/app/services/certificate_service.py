@@ -12,6 +12,35 @@ from app.core.llm_manager import LLMManager
 logger = logging.getLogger(__name__)
 
 
+COMPETITION_SCORE_MAP = {
+    "A": {
+        "国家级特等奖": 40,
+        "国家级一等奖": 30,
+        "国家级二等奖": 25,
+        "国家级三等奖": 20,
+        "省部级特等奖": 25,
+        "省部级一等奖": 20,
+        "省部级二等奖": 15,
+        "省部级三等奖": 10,
+        "市级特等奖": 15,
+        "市级一等奖": 12,
+        "市级二等奖": 10,
+        "市级三等奖": 8,
+        "校级一等奖": 8,
+        "校级二等奖": 6,
+        "校级三等奖": 4,
+    },
+    "B": {
+        "国家级一等奖": 25,
+        "国家级二等奖": 20,
+        "国家级三等奖": 15,
+        "省部级一等奖": 15,
+        "省部级二等奖": 10,
+        "省部级三等奖": 8,
+    },
+}
+
+
 class CertificateService:
     """证书服务类"""
     
@@ -78,6 +107,170 @@ class CertificateService:
         except Exception as e:
             logger.error(f"检索规则失败: {str(e)}")
             return "", []
+
+    @staticmethod
+    def _compact_text(text: str) -> str:
+        """移除 OCR 文本中的空白和标点，便于稳定匹配竞赛名称。"""
+        return re.sub(r"[\W_]+", "", text or "", flags=re.UNICODE).lower()
+
+    @staticmethod
+    def _extract_competition_level(certificate_text: str) -> Optional[str]:
+        """提取实际获奖赛段；省赛信号优先于赛事品牌中的“全国”。"""
+        level_patterns = (
+            ("省部级", r"省部级|省级(?:赛|竞赛|决赛)?|省赛|赛区"),
+            ("国家级", r"国家级|国赛|全国总决赛|全国决赛"),
+            ("市级", r"市级(?:赛|竞赛|决赛)?|市赛"),
+            ("校级", r"校级(?:赛|竞赛|决赛)?|校赛|院级"),
+        )
+        for level, pattern in level_patterns:
+            if re.search(pattern, certificate_text or "", re.IGNORECASE):
+                return level
+        return None
+
+    @staticmethod
+    def _extract_award_level(certificate_text: str) -> Optional[str]:
+        """从证书全文提取奖项等级。"""
+        award_patterns = (
+            ("特等奖", r"特等奖"),
+            ("一等奖", r"一等奖|金奖|第一名|冠军"),
+            ("二等奖", r"二等奖|银奖|第二名|亚军"),
+            ("三等奖", r"三等奖|铜奖|第三名|季军"),
+            ("优秀奖", r"优秀奖|优胜奖"),
+        )
+        for award, pattern in award_patterns:
+            if re.search(pattern, certificate_text or "", re.IGNORECASE):
+                return award
+        return None
+
+    def _calculate_competition_score(
+        self,
+        certificate_text: str,
+    ) -> Optional[Dict[str, Any]]:
+        """按竞赛名单和综测分值表做确定性评分，无法完整识别时返回 None。"""
+        level = self._extract_competition_level(certificate_text)
+        award = self._extract_award_level(certificate_text)
+        if not level or not award:
+            return None
+
+        try:
+            from app.rag.preprocessors.competition_mapper import get_competition_mapper
+
+            mapper = get_competition_mapper()
+        except Exception as exc:
+            logger.warning("加载学科竞赛名称列表失败，降级到 RAG/LLM: %s", exc)
+            return None
+
+        compact_certificate = self._compact_text(certificate_text)
+        candidates = []
+        for info in mapper.get_all_competitions():
+            base_name = re.sub(
+                r"[（(][^）)]*[）)]?",
+                "",
+                info.standard_name,
+            ).strip()
+            compact_base = self._compact_text(base_name)
+            if len(compact_base) < 6 or compact_base not in compact_certificate:
+                continue
+
+            level_matches = info.level == level
+            candidates.append((level_matches, len(compact_base), info))
+
+        if not candidates:
+            return None
+
+        same_level_candidates = [item for item in candidates if item[0]]
+        if same_level_candidates:
+            _, _, competition = max(
+                same_level_candidates,
+                key=lambda item: (item[1], item[2].standard_name),
+            )
+            competition_name = competition.standard_name
+            matched_list_level = competition.level
+        elif level in {"市级", "校级"}:
+            # 名单通常只列国赛/省赛。市赛、校赛仍以证书实际赛段计分，
+            # 名单中的同名赛事仅用于确认竞赛类别。
+            candidate_types = {item[2].competition_type for item in candidates}
+            if len(candidate_types) != 1:
+                logger.info("同名竞赛存在多个类别，无法确定%s评分规则", level)
+                return None
+            _, _, competition = max(
+                candidates,
+                key=lambda item: (item[1], item[2].standard_name),
+            )
+            competition_name = re.sub(
+                r"[（(][^）)]*[）)]?",
+                "",
+                competition.standard_name,
+            ).strip()
+            matched_list_level = competition.level
+        else:
+            logger.info(
+                "识别到竞赛名称，但证书赛段%s与名单级别不一致，降级到 RAG/LLM",
+                level,
+            )
+            return None
+
+        score_key = f"{level}{award}"
+        score = COMPETITION_SCORE_MAP.get(competition.competition_type, {}).get(score_key)
+        if score is None:
+            logger.info(
+                "竞赛已识别，但%s类%s没有自动评分规则，降级到 RAG/LLM",
+                competition.competition_type,
+                score_key,
+            )
+            return None
+
+        if matched_list_level == level:
+            rule_text = (
+                f"《学科竞赛名称列表》：{competition.standard_name}属于"
+                f"{competition.competition_type}类、{competition.level}；"
+                f"综测规则：{competition.competition_type}类{score_key}加{score}分。"
+            )
+        else:
+            rule_text = (
+                f"《学科竞赛名称列表》确认“{competition_name}”属于"
+                f"{competition.competition_type}类学科竞赛；证书实际赛段为{level}，"
+                f"综测规则：{competition.competition_type}类{score_key}加{score}分。"
+            )
+        explanation = (
+            f"精确匹配到“{competition_name}”，证书标明“{level}、{award}”，"
+            f"按{competition.competition_type}类学科竞赛规则计{score}分。"
+        )
+        matched_rule = {
+            "id": "competition-exact-rule",
+            "category": "学科竞赛",
+            "content": rule_text,
+            "metadata": {
+                "standard_name": competition_name,
+                "competition_type": competition.competition_type,
+                "level": level,
+                "award_level": award,
+                "score": score,
+                "source": "05、学科竞赛名称列表.xlsx",
+                "list_reference": competition.standard_name,
+            },
+        }
+
+        logger.info(
+            "竞赛规则精确评分: %s, %s, %s, %s分",
+            competition_name,
+            level,
+            award,
+            score,
+        )
+        return {
+            "category": "A",
+            "score": float(score),
+            "rules": rule_text,
+            "confidence": 1.0,
+            "explanation": explanation,
+            "certificate_text": certificate_text,
+            "calculated_at": datetime.now().isoformat(),
+            "used_rag": False,
+            "retrieved_rules": [matched_rule],
+            "scoring_method": "deterministic_competition_rule",
+            "competition": matched_rule["metadata"],
+        }
     
     def calculate_score(self, certificate_text: str, student_info: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """计算证书加分（新接口）
@@ -90,6 +283,10 @@ class CertificateService:
             计算结果字典，包含检索到的规则列表
         """
         try:
+            competition_result = self._calculate_competition_score(certificate_text)
+            if competition_result is not None:
+                return competition_result
+
             rules_text, rules_list = self._retrieve_rules(certificate_text)
             
             if rules_text:

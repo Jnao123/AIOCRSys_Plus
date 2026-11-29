@@ -210,7 +210,7 @@ import {
   Setting, Lock, MagicStick, Select, Key, Cpu, Link, 
   Refresh, Connection, RefreshLeft 
 } from '@element-plus/icons-vue'
-import { adminAPI } from '@/services/api'
+import { adminAPI, unwrapApiData } from '@/services/api'
 import PromptManager from './PromptManager.vue'
 import VectorDBManager from './VectorDBManager.vue'
 
@@ -246,7 +246,7 @@ const loadAIConfig = async () => {
   aiLoading.value = true
   try {
     const response = await adminAPI.getAIConfig()
-    const data = response.data || response
+    const data = unwrapApiData(response)
     
     Object.assign(aiConfig, {
       enabled: data.enabled ?? true,
@@ -357,7 +357,7 @@ const testAIConnection = async () => {
   testing.value = true
   try {
     const response = await adminAPI.testAIConnection()
-    const result = response.data || response
+    const result = unwrapApiData(response)
     
     if (result.success) {
       ElMessage.success('AI连接测试成功！')

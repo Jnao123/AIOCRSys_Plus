@@ -129,13 +129,19 @@ let trendChartInstance = null
 const fetchScoreStats = async () => {
   try {
     loading.value = true
-    // 使用教师API获取班级成绩统计
     const response = await teacherAPI.getClassStats()
+    const statistics = response.statistics || {}
+    const distribution = response.distribution || {}
+    const total = response.total_students || 0
+    const passCount = (distribution['60-69'] || 0) +
+      (distribution['70-79'] || 0) +
+      (distribution['80-89'] || 0) +
+      (distribution['90-100'] || 0)
     scoreStats.value = {
-      average: response.average || 0,
-      highest: response.highest || 0,
-      passRate: response.passRate || 0,
-      excellenceRate: response.excellenceRate || 0
+      average: statistics.average_arithmetic || 0,
+      highest: statistics.max_arithmetic || 0,
+      passRate: total ? Math.round((passCount / total) * 100) : 0,
+      excellenceRate: total ? Math.round(((distribution['90-100'] || 0) / total) * 100) : 0
     }
   } catch (err) {
     console.error('获取成绩统计失败:', err)
@@ -153,36 +159,21 @@ const fetchRadarData = async () => {
     radarData.value = response.dimensions || []
   } catch (err) {
     console.error('获取雷达图数据失败:', err)
-    // 使用默认数据作为后备
-    radarData.value = [
-      { name: '学业成绩', value: 85, max: 100 },
-      { name: '科研创新', value: 75, max: 100 },
-      { name: '社会实践', value: 90, max: 100 },
-      { name: '志愿服务', value: 95, max: 100 },
-      { name: '文体活动', value: 80, max: 100 }
-    ]
+    radarData.value = []
   }
 }
 
 // 获取班级排名数据
 const fetchRankingData = async () => {
   try {
-    // 使用教师API获取班级排名
     const response = await teacherAPI.getClassRanking()
-    rankingData.value = response.ranking || []
+    rankingData.value = (response.rankings || []).map(item => ({
+      name: item.student_name || item.student_id,
+      score: item.arithmetic_average || 0
+    }))
   } catch (err) {
     console.error('获取班级排名数据失败:', err)
-    // 使用默认数据作为后备
-    rankingData.value = [
-      { name: '张三', score: 95 },
-      { name: '李四', score: 92 },
-      { name: '王五', score: 90 },
-      { name: '赵六', score: 88 },
-      { name: '钱七', score: 85 },
-      { name: '孙八', score: 82 },
-      { name: '周九', score: 80 },
-      { name: '吴十', score: 78 }
-    ]
+    rankingData.value = []
   }
 }
 
@@ -194,11 +185,7 @@ const fetchTrendData = async () => {
     trendData.value = response.trend || []
   } catch (err) {
     console.error('获取趋势数据失败:', err)
-    // 使用默认数据作为后备
-    trendData.value = {
-      current: [75, 78, 82, 85, 88, 90, 92, 93, 94, 95],
-      previous: [70, 73, 76, 79, 82, 84, 86, 88, 90, 92]
-    }
+    trendData.value = []
   }
 }
 

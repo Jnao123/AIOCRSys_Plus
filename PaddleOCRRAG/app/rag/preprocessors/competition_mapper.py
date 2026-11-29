@@ -34,22 +34,9 @@ class CompetitionInfo:
 
 class CompetitionMapper:
     """竞赛名称映射器"""
-    
-    _instance = None
-    
-    def __new__(cls, excel_path: str = None):
-        logger.debug(f"[CompetitionMapper.__new__] 创建实例, excel_path={excel_path}")
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-            cls._instance._initialized = False
-        return cls._instance
-    
+
     def __init__(self, excel_path: str = None):
-        logger.debug(f"[CompetitionMapper.__init__] 初始化, _initialized={self._initialized}")
-        if self._initialized:
-            logger.debug("[CompetitionMapper] 已初始化，跳过")
-            return
-            
+        logger.debug(f"[CompetitionMapper.__init__] 初始化, excel_path={excel_path}")
         self.logger = get_logger(__name__)
         self.competition_map: Dict[str, CompetitionInfo] = {}
         self.name_list: List[str] = []
@@ -63,7 +50,6 @@ class CompetitionMapper:
                 logger.error(f"[CompetitionMapper] 加载Excel文件失败: {e}")
                 logger.error(f"[CompetitionMapper] 请检查Excel文件格式是否正确")
         
-        self._initialized = True
         logger.info(f"[CompetitionMapper] 初始化完成, 已加载 {len(self.competition_map)} 条竞赛记录")
     
     def load_from_excel(self, excel_path: str) -> bool:
@@ -83,30 +69,34 @@ class CompetitionMapper:
                 logger.error(f"[load_from_excel] Excel文件不存在: {excel_path}")
                 return False
             
-            import pandas as pd
-            df = pd.read_excel(excel_path, sheet_name=0)
-            logger.debug(f"[load_from_excel] Excel原始行数: {len(df)}")
-            
+            from openpyxl import load_workbook
+
+            workbook = load_workbook(excel_path, read_only=True, data_only=True)
+            worksheet = workbook.active
+            rows = list(worksheet.iter_rows(values_only=True))
+            logger.debug(f"[load_from_excel] Excel原始行数: {len(rows)}")
+
             header_row = None
-            for idx, row in df.iterrows():
-                if '序号' in str(row.iloc[0]) or '竞赛名称' in str(row.iloc[1] if len(row) > 1 else ''):
+            for idx, row in enumerate(rows):
+                first_cell = str(row[0] or "") if row else ""
+                second_cell = str(row[1] or "") if len(row) > 1 else ""
+                if "序号" in first_cell or "竞赛名称" in second_cell:
                     header_row = idx
-                    logger.debug(f"[load_from_excel] 找到表头行: {idx}")
+                    logger.debug(f"[load_from_excel] 找到表头行: {idx + 1}")
                     break
-            
-            if header_row is not None:
-                df = pd.read_excel(excel_path, sheet_name=0, header=header_row)
-            
-            df.columns = ['序号', '竞赛名称', '竞赛类别', '获奖竞赛级别'] + list(df.columns[4:])
+
+            if header_row is None:
+                workbook.close()
+                raise ValueError("未找到包含‘序号/竞赛名称’的表头")
             
             success_count = 0
             error_count = 0
             
-            for idx, row in df.iterrows():
+            for idx, row in enumerate(rows[header_row + 1:], start=header_row + 2):
                 try:
-                    name = str(row['竞赛名称']).strip() if pd.notna(row['竞赛名称']) else None
-                    comp_type = str(row['竞赛类别']).strip() if pd.notna(row['竞赛类别']) else None
-                    level = str(row['获奖竞赛级别']).strip() if pd.notna(row['获奖竞赛级别']) else None
+                    name = str(row[1]).strip() if len(row) > 1 and row[1] is not None else None
+                    comp_type = str(row[2]).strip() if len(row) > 2 and row[2] is not None else None
+                    level = str(row[3]).strip() if len(row) > 3 and row[3] is not None else None
                     
                     if not name or name == 'nan':
                         continue
@@ -136,6 +126,8 @@ class CompetitionMapper:
                     error_count += 1
                     logger.warning(f"[load_from_excel] 处理第{idx}行数据失败: {e}")
                     continue
+
+            workbook.close()
             
             duration_ms = int((time.time() - start_time) * 1000)
             
@@ -208,6 +200,7 @@ class CompetitionMapper:
             "中国机器人及人工智能大赛": ["机器人", "机器人竞赛", "人工智能大赛"],
             "全国大学生英语竞赛": ["英语竞赛", "NECCS"],
             "全国大学生计算机设计大赛": ["计算机设计", "计设"],
+            "中国大学生计算机设计大赛": ["计算机设计", "计设"],
             "全国大学生创新创业年会": ["创新创业年会", "双创年会"],
             "全国周培源大学生力学竞赛": ["周培源力学", "力学竞赛", "培源力学"],
         }
@@ -408,7 +401,10 @@ class CompetitionMapper:
 competition_mapper: Optional[CompetitionMapper] = None
 
 
-def get_competition_mapper(excel_path: str = None) -> CompetitionMapper:
+def get_competition_mapper(
+    excel_path: str = None,
+    force_reload: bool = False
+) -> CompetitionMapper:
     """获取竞赛映射器单例
     
     Args:
@@ -419,15 +415,34 @@ def get_competition_mapper(excel_path: str = None) -> CompetitionMapper:
     """
     global competition_mapper
     
-    logger.debug(f"[get_competition_mapper] 获取实例, excel_path={excel_path}")
+    logger.debug(
+        f"[get_competition_mapper] 获取实例, excel_path={excel_path}, "
+        f"force_reload={force_reload}"
+    )
     
+    if excel_path is None:
+        from app.core.config_manager import settings
+        rules_path = settings.RULES_DOCS_PATH
+        excel_path = os.path.join(rules_path, "05、学科竞赛名称列表.xlsx")
+        logger.debug(f"[get_competition_mapper] 使用默认路径: {excel_path}")
+
     if competition_mapper is None:
-        if excel_path is None:
-            from app.core.config_manager import settings
-            rules_path = settings.RULES_DOCS_PATH
-            excel_path = os.path.join(rules_path, "05、学科竞赛名称列表.xlsx")
-            logger.debug(f"[get_competition_mapper] 使用默认路径: {excel_path}")
-        
-        competition_mapper = CompetitionMapper(excel_path)
+        refreshed_mapper = CompetitionMapper(excel_path)
+        if force_reload and not refreshed_mapper.competition_map:
+            raise ValueError("学科竞赛名称列表中没有可用的竞赛记录")
+        competition_mapper = refreshed_mapper
+    elif force_reload:
+        refreshed_mapper = CompetitionMapper(excel_path)
+        if not refreshed_mapper.competition_map:
+            raise ValueError("学科竞赛名称列表中没有可用的竞赛记录")
+
+        # 原地更新单例，使 IntentRecognizer 等已持有的引用立即看到新数据。
+        competition_mapper.competition_map = refreshed_mapper.competition_map
+        competition_mapper.name_list = refreshed_mapper.name_list
+        competition_mapper.alias_map = refreshed_mapper.alias_map
+        logger.info(
+            f"[get_competition_mapper] 竞赛名单已刷新，共"
+            f"{len(competition_mapper.competition_map)}条记录"
+        )
     
     return competition_mapper

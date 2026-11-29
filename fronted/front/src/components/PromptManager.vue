@@ -152,7 +152,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ChatDotSquare, Refresh, RefreshLeft, Select, Document } from '@element-plus/icons-vue'
-import { adminAPI } from '@/services/api'
+import { adminAPI, unwrapApiData } from '@/services/api'
 
 // 状态管理
 const loading = ref(false)
@@ -173,7 +173,7 @@ const loadPrompts = async () => {
   loading.value = true
   try {
     const response = await adminAPI.getPrompts()
-    const data = response.data || response
+    const data = unwrapApiData(response)
     
     promptForm.system_prompt = data.system_prompt || ''
     promptForm.user_prompt = data.user_prompt || ''

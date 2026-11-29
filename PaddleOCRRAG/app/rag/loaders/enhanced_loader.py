@@ -533,12 +533,15 @@ class EnhancedRuleLoader:
         """
         self.logger.info(f"加载Excel竞赛列表: {filename}")
         
-        mapper = self._get_competition_mapper()
+        # Excel 上传后必须按本次文件强制刷新全局映射器，否则服务会继续使用旧名单。
+        from app.rag.preprocessors.competition_mapper import get_competition_mapper
+        mapper = get_competition_mapper(file_path, force_reload=True)
+        self.competition_mapper = mapper
         if mapper:
             competitions = mapper.get_all_competitions()
             
             for comp in competitions:
-                chunk = self._create_competition_chunk(comp)
+                chunk = self._create_competition_chunk(comp, filename)
                 self.chunks.append(chunk)
     
     def _load_txt(self, file_path: str, filename: str):
@@ -761,7 +764,11 @@ class EnhancedRuleLoader:
                 return info
         return None
     
-    def _create_competition_chunk(self, comp_info: Any) -> EnhancedChunk:
+    def _create_competition_chunk(
+        self,
+        comp_info: Any,
+        source_file: str = "05、学科竞赛名称列表.xlsx"
+    ) -> EnhancedChunk:
         """创建竞赛信息chunk
         
         Args:
@@ -786,7 +793,7 @@ class EnhancedRuleLoader:
             text += "（需人工审核）"
         
         metadata = {
-            "source_file": "学科竞赛名称列表",
+            "source_file": source_file,
             "chunk_index": self._chunk_counter,
             "category": category,
             "type": "competition",

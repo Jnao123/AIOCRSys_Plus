@@ -26,7 +26,7 @@
 - [技术架构](#技术架构)
 - [核心技术详解](#核心技术详解)
 - [API测试](#api测试)
-- [测试账号](#测试账号)
+- [登录与开发模式](#登录与开发模式)
 - [配置说明](#配置说明)
 - [常见问题](#常见问题)
 
@@ -193,15 +193,12 @@ python start.py --dev --no-rag
 | Visual Model API | http://localhost:8001/docs | FastAPI 文档 |
 | RAG API | http://localhost:8010/docs | RAG 服务文档 |
 
-#### 4. 测试账号信息
+#### 4. 登录方式
 
-| 用户名 | 密码 | 角色 | 权限说明 |
-|--------|------|------|---------|
-| dev_admin | dev123456 | admin | 开发管理员 - 完全访问权限 |
-| dev_teacher | dev123456 | teacher | 开发教师 - 教师权限 |
-| dev_student | dev123456 | student | 开发学生 - 学生权限 |
+- 正常模式（`python start.py`）启用认证。首次使用请在登录页注册自己的账号，再使用该账号登录。
+- 开发模式（`python start.py --dev`）禁用认证，无需创建或输入测试账号。
 
-> 💡 **提示**: 开发模式下无需登录，可直接访问所有功能。
+> 安全说明：项目不会自动创建带公开密码的默认管理员账号。
 
 ### 命令行参数说明
 
@@ -477,18 +474,12 @@ python -m pytest tests/test_comprehensive_score_api.py -v
 
 ---
 
-## 测试账号
+## 登录与开发模式
 
-### 账号列表
+正常模式不会预置任何公开用户名或密码。首次使用时请访问
+http://localhost:5173/register 注册账号，然后返回登录页登录。
 
-| 用户名 | 密码 | 角色 | 权限说明 |
-|--------|------|------|---------|
-| dev_admin | dev123456 | admin | 开发管理员 - 完全访问权限 |
-| dev_teacher | dev123456 | teacher | 开发教师 - 教师权限 |
-| dev_student | dev123456 | student | 开发学生 - 学生权限 |
-| admin | admin123 | admin | 系统管理员 |
-| teacher | teacher123 | teacher | 测试教师 |
-| student_202300502128 | student123 | student | 测试学生 |
+本地开发或接口联调时，可以运行 `python start.py --dev` 关闭认证；该模式仅适合可信的本机开发环境。
 
 ### 权限说明
 

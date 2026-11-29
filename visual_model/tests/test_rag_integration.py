@@ -222,6 +222,96 @@ class TestRAGClient:
         assert result is not None
         assert "documents" in result
         assert len(result["documents"]) == 2
+        mock_client.get.assert_awaited_once_with(
+            "http://localhost:8010/api/v1/vector-db/documents",
+            params={"enabled_only": True}
+        )
+
+    @pytest.mark.asyncio
+    async def test_update_document_status_uses_vector_document_endpoint(self, rag_client, mock_httpx):
+        mock_response = MagicMock(spec=Response)
+        mock_response.status_code = 200
+        mock_response.json.return_value = {"success": True}
+
+        mock_client = AsyncMock()
+        mock_client.patch.return_value = mock_response
+        mock_httpx.return_value.__aenter__.return_value = mock_client
+
+        await rag_client.update_document_status("规则 文档.docx", False)
+
+        mock_client.patch.assert_awaited_once_with(
+            "http://localhost:8010/api/v1/vector-db/documents/%E8%A7%84%E5%88%99%20%E6%96%87%E6%A1%A3.docx/status",
+            params={"enabled": False}
+        )
+
+    @pytest.mark.asyncio
+    async def test_reset_vector_db_forwards_backup_query(self, rag_client, mock_httpx):
+        mock_response = MagicMock(spec=Response)
+        mock_response.status_code = 200
+        mock_response.json.return_value = {"success": True}
+
+        mock_client = AsyncMock()
+        mock_client.post.return_value = mock_response
+        mock_httpx.return_value.__aenter__.return_value = mock_client
+
+        await rag_client.reset_vector_db(backup=False)
+
+        mock_client.post.assert_awaited_once_with(
+            "http://localhost:8010/api/v1/vector-db/reset",
+            params={"backup": False}
+        )
+
+    @pytest.mark.asyncio
+    async def test_reindex_vector_db_uses_reindex_endpoint(self, rag_client, mock_httpx):
+        mock_response = MagicMock(spec=Response)
+        mock_response.status_code = 200
+        mock_response.json.return_value = {"success": True, "total_documents": 3}
+
+        mock_client = AsyncMock()
+        mock_client.post.return_value = mock_response
+        mock_httpx.return_value.__aenter__.return_value = mock_client
+
+        result = await rag_client.reindex_vector_db()
+
+        assert result["total_documents"] == 3
+        mock_client.post.assert_awaited_once_with(
+            "http://localhost:8010/api/v1/vector-db/reindex"
+        )
+
+    @pytest.mark.asyncio
+    async def test_upload_document_uses_vector_db_endpoint(
+        self,
+        rag_client,
+        mock_httpx,
+        tmp_path
+    ):
+        """规则上传应进入会写规则目录并向量化的接口。"""
+        upload_file = tmp_path / "rule.docx"
+        upload_file.write_bytes(b"test document")
+
+        mock_response = MagicMock(spec=Response)
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "code": "200",
+            "data": {"filename": "rule.docx", "chunk_count": 1}
+        }
+
+        mock_client = AsyncMock()
+        mock_client.post.return_value = mock_response
+        mock_httpx.return_value.__aenter__.return_value = mock_client
+
+        result = await rag_client.upload_document(
+            str(upload_file),
+            description="测试规则",
+            category="comprehensive",
+            filename="正式规则.docx"
+        )
+
+        request = mock_client.post.await_args
+        assert request.args[0].endswith("/api/v1/vector-db/documents/upload")
+        assert request.kwargs["data"]["category"] == "comprehensive"
+        assert request.kwargs["files"]["file"][0] == "正式规则.docx"
+        assert result["data"]["chunk_count"] == 1
 
 
 # ============================================================================

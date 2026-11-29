@@ -542,10 +542,19 @@ class ServiceLauncher:
             env = os.environ.copy()
             env['PYTHONUNBUFFERED'] = '1'
             env['PYTHONIOENCODING'] = 'utf-8'
+            # Keep each service inside its managed environment. User-level
+            # packages previously shadowed the pinned NumPy/ChromaDB and OCR
+            # dependencies, producing different imports on every machine.
+            env['PYTHONNOUSERSITE'] = '1'
             
             if dev_mode:
                 env['DEV_MODE'] = 'true'
                 env['DISABLE_AUTH'] = 'true'
+
+            # Vite's built-in DEV flag is true whenever `vite` is used, even
+            # during a normal authenticated startup. Pass an explicit flag so
+            # frontend and backend authentication modes stay aligned.
+            env['VITE_DISABLE_AUTH'] = 'true' if dev_mode else 'false'
             
             env['DISABLE_MODEL_SOURCE_CHECK'] = 'True'
             
@@ -761,6 +770,15 @@ class StartupManager:
         health_ok = self.health_checker.check_health(
             service_id, port, health_path
         )
+
+        if not health_ok:
+            self.logger.log(service_id, "ERROR", "服务未通过健康检查，正在终止进程")
+            try:
+                process.terminate()
+                process.wait(timeout=5)
+            except Exception:
+                process.kill()
+            return None
         
         status = ServiceStatus(
             service_id=service_id,
@@ -809,6 +827,12 @@ class StartupManager:
         ]
         
         sorted_services = sorted(enabled_services, key=lambda x: x[1]['priority'])
+
+        # Backend services may start concurrently, but the frontend must not
+        # become available until both backend health checks have completed.
+        backend_services = [item for item in sorted_services if item[0] != 'frontend']
+        frontend_services = [item for item in sorted_services if item[0] == 'frontend']
+        service_batches = [batch for batch in (backend_services, frontend_services) if batch]
         
         results = {}
         
@@ -823,12 +847,41 @@ class StartupManager:
             ) as progress:
                 task = progress.add_task("[cyan]启动服务中...", total=len(sorted_services))
                 
-                with ThreadPoolExecutor(max_workers=3) as executor:
+                for service_batch in service_batches:
+                    with ThreadPoolExecutor(max_workers=len(service_batch)) as executor:
+                        future_to_service = {
+                            executor.submit(self.start_service, sid, cfg): (sid, cfg)
+                            for sid, cfg in service_batch
+                        }
+
+                        for future in as_completed(future_to_service):
+                            sid, cfg = future_to_service[future]
+                            try:
+                                status = future.result()
+                                if status:
+                                    results[sid] = status
+                                    processes[sid] = status.process
+                                    service_ports[sid] = status.port
+
+                                    port_info = f"(端口 {status.port})"
+                                    if status.port_changed:
+                                        port_info = f"(端口 {status.port} - 已切换)"
+
+                                    self.console.print(f"  [green]✓[/green] {cfg['name']} 启动成功 {port_info}")
+                                else:
+                                    self.console.print(f"  [red]✗[/red] {cfg['name']} 启动失败")
+                            except Exception as e:
+                                self.console.print(f"  [red]✗[/red] {cfg['name']} 启动异常: {e}")
+
+                            progress.advance(task)
+        else:
+            for service_batch in service_batches:
+                with ThreadPoolExecutor(max_workers=len(service_batch)) as executor:
                     future_to_service = {
                         executor.submit(self.start_service, sid, cfg): (sid, cfg)
-                        for sid, cfg in sorted_services
+                        for sid, cfg in service_batch
                     }
-                    
+
                     for future in as_completed(future_to_service):
                         sid, cfg = future_to_service[future]
                         try:
@@ -837,38 +890,11 @@ class StartupManager:
                                 results[sid] = status
                                 processes[sid] = status.process
                                 service_ports[sid] = status.port
-                                
-                                port_info = f"(端口 {status.port})"
-                                if status.port_changed:
-                                    port_info = f"(端口 {status.port} - 已切换)"
-                                
-                                self.console.print(f"  [green]✓[/green] {cfg['name']} 启动成功 {port_info}")
+                                print(f"  ✓ {cfg['name']} 启动成功 (端口 {status.port})")
                             else:
-                                self.console.print(f"  [red]✗[/red] {cfg['name']} 启动失败")
+                                print(f"  ✗ {cfg['name']} 启动失败")
                         except Exception as e:
-                            self.console.print(f"  [red]✗[/red] {cfg['name']} 启动异常: {e}")
-                        
-                        progress.advance(task)
-        else:
-            with ThreadPoolExecutor(max_workers=3) as executor:
-                future_to_service = {
-                    executor.submit(self.start_service, sid, cfg): (sid, cfg)
-                    for sid, cfg in sorted_services
-                }
-                
-                for future in as_completed(future_to_service):
-                    sid, cfg = future_to_service[future]
-                    try:
-                        status = future.result()
-                        if status:
-                            results[sid] = status
-                            processes[sid] = status.process
-                            service_ports[sid] = status.port
-                            print(f"  ✓ {cfg['name']} 启动成功 (端口 {status.port})")
-                        else:
-                            print(f"  ✗ {cfg['name']} 启动失败")
-                    except Exception as e:
-                        print(f"  ✗ {cfg['name']} 启动异常: {e}")
+                            print(f"  ✗ {cfg['name']} 启动异常: {e}")
         
         return results
     
@@ -924,6 +950,11 @@ class StartupManager:
     def print_test_resources(self):
         """打印测试资源信息"""
         print("\n[4/5] 测试资源...")
+
+        if not self.dev_mode:
+            print("  认证模式: 已启用（首次使用请在登录页注册自己的账户）")
+            print("  如需免认证开发模式，请使用: python start.py --dev")
+            return
         
         if RICH_AVAILABLE and self.console:
             accounts_table = Table(title="测试账号", show_header=True, header_style="bold magenta")

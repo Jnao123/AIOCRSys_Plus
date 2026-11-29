@@ -52,7 +52,8 @@ from concurrent.futures import ThreadPoolExecutor
 from queue import Queue, Empty
 
 
-PROJECT_ROOT = Path(__file__).parent.parent.parent.resolve()
+# shared_utils lives directly under the repository root.
+PROJECT_ROOT = Path(__file__).parent.parent.resolve()
 UNIFIED_LOG_DIR = PROJECT_ROOT / "logs"
 
 _log_lock = threading.Lock()

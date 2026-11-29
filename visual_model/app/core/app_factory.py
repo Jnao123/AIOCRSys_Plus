@@ -76,6 +76,23 @@ async def lifespan(app: FastAPI):
     db_manager = get_db_connection_manager()
     await db_manager.init_connection()
     app_logger.info("数据库连接初始化完成")
+
+    if settings.DISABLE_AUTH:
+        # Development mode uses a synthetic identity. Create its referenced
+        # student row so certificate/file foreign keys remain valid.
+        from app.models.tortoise_models import Student
+
+        await Student.get_or_create(
+            id="dev_student",
+            defaults={
+                "name": "Development Student",
+                "college": "Development",
+                "major": "Development",
+                "class_name": "Development",
+                "grade": "2026",
+            },
+        )
+        app_logger.info("开发模式学生占位记录已就绪")
     
     executor_manager.get_executor()
     app_logger.info("线程池执行器初始化完成")

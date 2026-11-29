@@ -146,7 +146,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete, View, Refresh, DataBoard, Document } from '@element-plus/icons-vue'
-import api from '../services/api'
+import api, { unwrapApiData } from '../services/api'
 
 const tables = ref([])
 const stats = reactive({
@@ -172,7 +172,8 @@ const refreshingTables = reactive({})
 const loadTables = async () => {
   try {
     const response = await api.get('/v1/admin/database/tables')
-    tables.value = response.data
+    const data = unwrapApiData(response)
+    tables.value = Array.isArray(data) ? data : []
   } catch (error) {
     console.error('加载表列表失败:', error)
     ElMessage.error('加载表列表失败')
@@ -183,8 +184,9 @@ const loadTables = async () => {
 const loadStats = async () => {
   try {
     const response = await api.get('/v1/admin/database/stats')
-    stats.tables = response.data.tables
-    stats.total_records = response.data.total_records
+    const data = unwrapApiData(response) || {}
+    stats.tables = data.tables || {}
+    stats.total_records = data.total_records || 0
   } catch (error) {
     console.error('加载统计信息失败:', error)
   }
@@ -208,9 +210,10 @@ const loadTableData = async () => {
         limit: pagination.limit
       }
     })
+    const data = unwrapApiData(response) || {}
 
-    tableData.value = response.data.data
-    pagination.total = response.data.total
+    tableData.value = data.data || []
+    pagination.total = data.total || 0
 
     // 提取列名
     if (tableData.value.length > 0) {

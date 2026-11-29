@@ -35,8 +35,12 @@ app = create_app()
 
 if __name__ == "__main__":
     """启动应用服务器"""
+    # Avoid importing this module a second time under the name `main` during
+    # normal single-worker startup. Reload and multi-worker modes still need
+    # an import string so Uvicorn can create child processes.
+    app_target = "main:app" if settings.DEBUG or settings.WORKERS > 1 else app
     uvicorn.run(
-        "main:app",
+        app_target,
         host=settings.HOST,
         port=settings.PORT,
         reload=settings.DEBUG,

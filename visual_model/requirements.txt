@@ -12,6 +12,8 @@ paddlepaddle==3.2.0
 paddleocr==3.3.0
 opencv-python-headless==4.10.0.84
 numpy==1.26.4
+# PaddleX imports this base extra during PaddleOCR module initialization.
+joblib==1.5.2
 
 # 数据验证和配置
 pydantic==2.11.10

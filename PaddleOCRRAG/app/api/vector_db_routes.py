@@ -9,8 +9,11 @@ from fastapi import APIRouter, HTTPException, BackgroundTasks, UploadFile, File,
 from pydantic import BaseModel
 from typing import Dict, Any, Optional, List
 from pathlib import Path
+import hashlib
+import os
 import shutil
 import sqlite3
+import tempfile
 import time
 from datetime import datetime
 
@@ -98,6 +101,23 @@ def format_size(size_bytes: int) -> str:
         return f"{size_bytes / (1024 * 1024):.2f} MB"
     else:
         return f"{size_bytes / (1024 * 1024 * 1024):.2f} GB"
+
+
+def files_have_same_content(first_path: Path, second_path: Path) -> bool:
+    """比较两个文件内容，避免在 Windows 上无意义地替换被占用的同名文件。"""
+    if not first_path.exists() or not second_path.exists():
+        return False
+    if first_path.stat().st_size != second_path.stat().st_size:
+        return False
+
+    def calculate_digest(file_path: Path) -> str:
+        digest = hashlib.sha256()
+        with file_path.open("rb") as file_handle:
+            for block in iter(lambda: file_handle.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+
+    return calculate_digest(first_path) == calculate_digest(second_path)
 
 
 @router.get("/stats", response_model=VectorDBStats, summary="获取向量数据库统计信息")
@@ -284,7 +304,8 @@ async def upload_rag_document(
     if not file.filename:
         raise HTTPException(status_code=400, detail="文件名不能为空")
 
-    file_ext = Path(file.filename).suffix.lower()
+    original_filename = Path(file.filename).name
+    file_ext = Path(original_filename).suffix.lower()
     if file_ext not in ALLOWED_RAG_FILE_TYPES:
         raise HTTPException(
             status_code=400,
@@ -298,45 +319,92 @@ async def upload_rag_document(
             detail=f"文件大小超过限制: {format_size(len(content))}，最大允许: {format_size(MAX_RAG_FILE_SIZE)}"
         )
 
+    if category == "competition" and file_ext != ".xlsx":
+        raise HTTPException(status_code=400, detail="学科竞赛名称列表必须使用 XLSX 格式")
+    if file_ext == ".xlsx" and category != "competition":
+        raise HTTPException(status_code=400, detail="XLSX 文件必须选择学科竞赛名单类型")
+
     document_id = str(uuid.uuid4())[:8]
-    save_path = Path(settings.RULES_DOCS_PATH) / file.filename
-    Path(settings.RULES_DOCS_PATH).mkdir(parents=True, exist_ok=True)
+    rules_path = Path(settings.RULES_DOCS_PATH)
+    rules_path.mkdir(parents=True, exist_ok=True)
+    save_filename = (
+        "05、学科竞赛名称列表.xlsx"
+        if category == "competition"
+        else original_filename
+    )
+    save_path = rules_path / save_filename
+    temp_path = None
 
     try:
-        with open(save_path, "wb") as f:
-            f.write(content)
+        with tempfile.NamedTemporaryFile(
+            delete=False,
+            dir=rules_path,
+            suffix=file_ext
+        ) as temp_file:
+            temp_file.write(content)
+            temp_path = Path(temp_file.name)
 
         from app.rag.vector_db import get_vector_db
         from app.rag import get_enhanced_rule_loader
 
         EnhancedRuleLoader, _ = get_enhanced_rule_loader()
         loader = EnhancedRuleLoader()
-        file_path_str = str(save_path)
+        file_path_str = str(temp_path)
 
         if file_ext == ".docx":
-            loader._load_docx(file_path_str, file.filename)
+            loader._load_docx(file_path_str, save_filename)
         elif file_ext == ".txt":
-            loader._load_txt(file_path_str, file.filename)
+            loader._load_txt(file_path_str, save_filename)
         elif file_ext == ".pdf":
-            loader._load_pdf(file_path_str, file.filename)
+            loader._load_pdf(file_path_str, save_filename)
         elif file_ext == ".xlsx":
-            loader._load_excel(file_path_str, file.filename)
+            loader._load_excel(file_path_str, save_filename)
 
         chunks = loader.get_chunks_as_dicts()
         chunk_count = len(chunks)
+        if not chunks:
+            raise HTTPException(status_code=400, detail="文件中没有解析出可用的规则内容")
 
-        if chunks:
-            vector_db = get_vector_db()
-            vector_db.add_documents(chunks)
+        for chunk in chunks:
+            chunk.setdefault("metadata", {}).setdefault("enabled", True)
+
+        # 同名同内容时直接复用现有文件。Windows 中打开的 Office 文件不能被
+        # os.replace 覆盖，但这不应阻止重新生成向量索引。
+        if files_have_same_content(temp_path, save_path):
+            logger.info(f"[upload_rag_document] 文件内容未变化，复用现有文件: {save_filename}")
+            temp_path.unlink()
+            temp_path = None
+        else:
+            try:
+                # 解析成功后再原子替换规则文件，避免无效文件破坏现有规则。
+                os.replace(temp_path, save_path)
+                temp_path = None
+            except PermissionError as e:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"规则文件 {save_filename} 正在被其他程序占用，"
+                        "请关闭 Word、Excel 或文件预览窗口后重试"
+                    )
+                ) from e
+
+        vector_db = get_vector_db()
+        vector_db.delete_documents_by_filter({"source_file": save_filename})
+        if file_ext == ".xlsx":
+            # 清理旧版本使用的不带扩展名来源标识。
+            vector_db.delete_documents_by_filter({"source_file": "学科竞赛名称列表"})
+        vector_db.add_documents(chunks)
 
         logger.info(
-            f"[upload_rag_document] 上传完成: {file.filename}, chunks={chunk_count}"
+            f"[upload_rag_document] 上传完成: {save_filename}, chunks={chunk_count}"
         )
 
         return ResponseBuilder.success(
             data={
                 "document_id": document_id,
-                "filename": file.filename,
+                "filename": save_filename,
+                "uploaded_filename": original_filename,
+                "category": category,
                 "chunk_count": chunk_count,
                 "status": "processed",
                 "message": f"文档处理完成，生成{chunk_count}个文档块"
@@ -349,10 +417,16 @@ async def upload_rag_document(
     except Exception as e:
         logger.error(f"[upload_rag_document] 上传失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"文档上传处理失败: {str(e)}")
+    finally:
+        if temp_path and temp_path.exists():
+            try:
+                temp_path.unlink()
+            except OSError:
+                logger.warning(f"临时上传文件清理失败: {temp_path}")
 
 
 @router.get("/documents", summary="获取RAG文档列表")
-async def list_rag_documents():
+async def list_rag_documents(enabled_only: bool = False):
     logger.info("[list_rag_documents] 获取RAG文档列表")
 
     try:
@@ -373,13 +447,18 @@ async def list_rag_documents():
                     documents_map[source_file] = {
                         "source_file": source_file,
                         "chunk_count": 0,
-                        "category": cat
+                        "category": cat,
+                        "enabled": meta.get("enabled", True)
                     }
 
                 documents_map[source_file]["chunk_count"] += 1
+                if meta.get("enabled", True) is False:
+                    documents_map[source_file]["enabled"] = False
                 total_chunks += 1
 
         documents_list = list(documents_map.values())
+        if enabled_only:
+            documents_list = [document for document in documents_list if document["enabled"]]
 
         logger.info(
             f"[list_rag_documents] 查询完成: 文档数={len(documents_list)}, 总chunks={total_chunks}"
@@ -389,7 +468,7 @@ async def list_rag_documents():
             data={
                 "documents": documents_list,
                 "total_documents": len(documents_list),
-                "total_chunks": total_chunks
+                "total_chunks": sum(document["chunk_count"] for document in documents_list)
             },
             message="查询成功"
         )
@@ -399,8 +478,47 @@ async def list_rag_documents():
         raise HTTPException(status_code=500, detail=f"获取文档列表失败: {str(e)}")
 
 
+@router.patch("/documents/{source_file}/status", summary="启用或停用RAG文档")
+async def update_rag_document_status(source_file: str, enabled: bool):
+    logger.info(f"[update_rag_document_status] 更新文档状态: {source_file}, enabled={enabled}")
+
+    try:
+        from app.rag.vector_db import get_vector_db
+
+        vector_db = get_vector_db()
+        filtered_docs = vector_db.collection.get(
+            where={"source_file": source_file},
+            include=["metadatas"]
+        )
+        ids = filtered_docs.get("ids", []) if filtered_docs else []
+        metadatas = filtered_docs.get("metadatas", []) if filtered_docs else []
+        if not ids:
+            raise HTTPException(status_code=404, detail=f"文档不存在: {source_file}")
+
+        updated_metadatas = []
+        for metadata in metadatas:
+            updated_metadata = dict(metadata or {})
+            updated_metadata["enabled"] = enabled
+            updated_metadatas.append(updated_metadata)
+
+        vector_db.collection.update(ids=ids, metadatas=updated_metadatas)
+        return ResponseBuilder.success(
+            data={
+                "source_file": source_file,
+                "enabled": enabled,
+                "updated_chunks": len(ids)
+            },
+            message="文档状态更新成功"
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"[update_rag_document_status] 更新失败: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"更新文档状态失败: {str(e)}")
+
+
 @router.delete("/documents/{source_file}", summary="删除RAG文档")
-async def delete_rag_document(source_file: str):
+async def delete_rag_document(source_file: str, delete_file: bool = False):
     logger.info(f"[delete_rag_document] 删除文档: {source_file}")
 
     try:
@@ -417,13 +535,22 @@ async def delete_rag_document(source_file: str):
             deleted_count = len(filtered_docs["ids"])
             vector_db.delete_documents_by_filter({"source_file": source_file})
 
+        file_deleted = False
+        if delete_file:
+            safe_filename = Path(source_file).name
+            file_path = Path(settings.RULES_DOCS_PATH) / safe_filename
+            if file_path.exists() and file_path.is_file():
+                file_path.unlink()
+                file_deleted = True
+
         logger.info(f"[delete_rag_document] 删除完成: {source_file}, 删除{deleted_count}个chunks")
 
         return ResponseBuilder.success(
             data={
                 "success": True,
                 "message": f"文档 {source_file} 已删除，共删除 {deleted_count} 个文档块",
-                "deleted_count": deleted_count
+                "deleted_count": deleted_count,
+                "file_deleted": file_deleted
             },
             message=f"成功删除文档，共删除{deleted_count}个文档块"
         )
@@ -517,6 +644,8 @@ async def reindex_documents(background_tasks: BackgroundTasks):
         loader.load_all_documents()
         
         chunks = loader.get_chunks_as_dicts()
+        for chunk in chunks:
+            chunk.setdefault("metadata", {}).setdefault("enabled", True)
         if chunks:
             logger.info(f"[reindex_documents] 添加{len(chunks)}个文档块...")
             vector_db.add_documents(chunks)
