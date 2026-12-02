@@ -26,6 +26,7 @@ from app.models.tortoise_models import (
     ComprehensiveScoreConfig, ScoreDetail, Certificate
 )
 from app.core.logger import get_logger
+from app.services import zc_rules
 from app.core.cache_service import get_cache_service, cached
 
 logger = get_logger(__name__)
@@ -114,11 +115,7 @@ class ComprehensiveScoreService:
             self._calculate_c_score(student_id, academic_year, semester)
         )
         
-        a_weighted = a_score['total'] * config.a_weight / 100
-        b_weighted = b_score['score'] * config.b_weight / 100
-        c_weighted = c_score['total'] * config.c_weight / 100
-        
-        total_score = a_weighted + b_weighted + c_weighted
+        a_weighted, b_weighted, c_weighted, total_score = self._weighted(a_score, b_score, c_score, config)
         
         comp_score, created = await ComprehensiveScore.update_or_create(
             student_id=student_id,
@@ -129,7 +126,11 @@ class ComprehensiveScoreService:
                 'a2_score': a_score['a2'],
                 'a3_score': a_score['a3'],
                 'a_total_score': a_score['total'],
-                'b_total_score': b_score['score'],
+                'a_weighted_score': a_weighted,
+                'b_raw_score': b_score['score'],
+                'b_weighted_score': b_weighted,
+                'c_weighted_score': c_weighted,
+                'config_id': config.id,
                 'c1_score': c_score['c1'],
                 'c2_score': c_score['c2'],
                 'c3_score': c_score['c3'],
@@ -233,11 +234,7 @@ class ComprehensiveScoreService:
                 b_score = self._calculate_b_score_from_academic(academic, config)
                 c_score = self._calculate_c_score_from_details(student_details)
                 
-                a_weighted = a_score['total'] * config.a_weight / 100
-                b_weighted = b_score['score'] * config.b_weight / 100
-                c_weighted = c_score['total'] * config.c_weight / 100
-                
-                total_score = a_weighted + b_weighted + c_weighted
+                a_weighted, b_weighted, c_weighted, total_score = self._weighted(a_score, b_score, c_score, config)
                 
                 await ComprehensiveScore.update_or_create(
                     student_id=student.id,
@@ -248,7 +245,11 @@ class ComprehensiveScoreService:
                         'a2_score': a_score['a2'],
                         'a3_score': a_score['a3'],
                         'a_total_score': a_score['total'],
-                        'b_total_score': b_score['score'],
+                        'a_weighted_score': a_weighted,
+                        'b_raw_score': b_score['score'],
+                        'b_weighted_score': b_weighted,
+                        'c_weighted_score': c_weighted,
+                        'config_id': config.id,
                         'c1_score': c_score['c1'],
                         'c2_score': c_score['c2'],
                         'c3_score': c_score['c3'],
@@ -319,8 +320,7 @@ class ComprehensiveScoreService:
                     'score': detail.score
                 })
         
-        a1 = min(a1, 100)
-        total = a1 + a2 + a3
+        a1, a2, a3, total = self._finalize_a(a1, a2, a3)
         
         return {
             'a1': a1,
@@ -385,7 +385,7 @@ class ComprehensiveScoreService:
                     'score': detail.score
                 })
         
-        total = c1 + c2 + c3 + c4
+        c1, c2, c3, c4, total = self._finalize_c(c1, c2, c3, c4)
         
         return {
             'c1': c1,
@@ -396,6 +396,41 @@ class ComprehensiveScoreService:
             'details': detail_list
         }
     
+    @staticmethod
+    def _finalize_a(a1: float, a2: float, a3: float):
+        """按细则：A1≤30、A2≤70，A3 为扣分（取绝对值），A=max(0,A1+A2-A3)"""
+        r = zc_rules.compute_student(a1, a2, abs(a3 or 0), 0, 0, 0, 0, 0)
+        return r['a1'], r['a2'], r['a3'], r['a_total']
+
+    @staticmethod
+    def _finalize_c(c1: float, c2: float, c3: float, c4: float):
+        r = zc_rules.compute_student(0, 0, 0, 0, c1, c2, c3, c4)
+        return r['c1'], r['c2'], r['c3'], r['c4'], r['c_total']
+
+    @staticmethod
+    def _weighted(a_score, b_score, c_score, config):
+        aw = round(a_score['total'] * config.a_weight / 100, 4)
+        bw = round(min(max(b_score['score'], 0), 100) * config.b_weight / 100, 4)
+        cw = round(c_score['total'] * config.c_weight / 100, 4)
+        return aw, bw, cw, round(aw + bw + cw, 4)
+
+    def calculate_comprehensive_score(self, academic_score: float, config=None,
+                                      a_total_score: float = 0.0, c_total_score: float = 0.0) -> Dict[str, float]:
+        """同步计算（admin 导入使用）：B 为学习成绩，A/C 为已汇总分。"""
+        aw_pct = getattr(config, 'a_weight', 20.0) if config else 20.0
+        bw_pct = getattr(config, 'b_weight', 70.0) if config else 70.0
+        cw_pct = getattr(config, 'c_weight', 10.0) if config else 10.0
+        b = min(max(float(academic_score or 0), 0.0), 100.0)
+        a = max(0.0, float(a_total_score or 0))
+        c = max(0.0, float(c_total_score or 0))
+        aw, bw, cw = round(a * aw_pct / 100, 4), round(b * bw_pct / 100, 4), round(c * cw_pct / 100, 4)
+        return {
+            'a_total_score': a, 'a_weighted_score': aw,
+            'b_total_score': b, 'b_weighted_score': bw,
+            'c_total_score': c, 'c_weighted_score': cw,
+            'total_score': round(aw + bw + cw, 4),
+        }
+
     async def _get_config(self, config_id: int = None) -> ComprehensiveScoreConfig:
         """获取综测配置"""
         if config_id:
@@ -449,9 +484,7 @@ class ComprehensiveScoreService:
                 'score': detail.score
             })
         
-        a1 = min(a1, 100)
-        
-        total = a1 + a2 + a3
+        a1, a2, a3, total = self._finalize_a(a1, a2, a3)
         
         return {
             'a1': a1,
@@ -535,7 +568,7 @@ class ComprehensiveScoreService:
                 'score': detail.score
             })
         
-        total = c1 + c2 + c3 + c4
+        c1, c2, c3, c4, total = self._finalize_c(c1, c2, c3, c4)
         
         return {
             'c1': c1,
@@ -557,18 +590,24 @@ class ComprehensiveScoreService:
             student__class_name=class_id,
             academic_year=academic_year,
             semester=semester
-        ).prefetch_related('student').order_by('-total_score').all()
-        
+        ).prefetch_related('student').all()
+        rows = [{'obj': sc, 'total': sc.total_score or 0, 'b': sc.b_raw_score or 0} for sc in scores]
+        zc_rules.rank_students(rows)
+        rows.sort(key=lambda r: r['ranking'])
         rankings = []
-        for rank, score in enumerate(scores, 1):
+        for r in rows:
+            score = r['obj']
+            if score.ranking != r['ranking']:
+                score.ranking = r['ranking']
+                await score.save(update_fields=['ranking'])
             student = score.student
             rankings.append({
-                'rank': rank,
+                'rank': r['ranking'],
                 'student_id': score.student_id,
                 'student_name': student.name if student else score.student_name,
                 'total_score': score.total_score,
                 'a_score': score.a_total_score,
-                'b_score': score.b_total_score,
+                'b_score': score.b_raw_score,
                 'c_score': score.c_total_score
             })
         
@@ -638,7 +677,7 @@ class ComprehensiveScoreService:
                 'a2_score': comp_score.a2_score if comp_score else 0,
                 'a3_score': comp_score.a3_score if comp_score else 0,
                 'a_total_score': comp_score.a_total_score if comp_score else 0,
-                'b_total_score': comp_score.b_total_score if comp_score else 0,
+                'b_total_score': comp_score.b_raw_score if comp_score else 0,
                 'c1_score': comp_score.c1_score if comp_score else 0,
                 'c2_score': comp_score.c2_score if comp_score else 0,
                 'c3_score': comp_score.c3_score if comp_score else 0,

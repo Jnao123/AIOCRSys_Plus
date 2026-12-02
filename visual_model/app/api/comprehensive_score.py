@@ -100,20 +100,23 @@ async def get_class_ranking(
         student__class_name=class_id,
         academic_year=academic_year,
         semester=semester
-    ).order_by('-total_score').all()
-    
-    rankings = []
-    for rank, score in enumerate(scores, 1):
-        student = await Student.get(id=score.student_id)
-        rankings.append({
-            'rank': rank,
+    ).all()
+
+    from app.services.zc_rules import rank_students
+    rows = []
+    for score in scores:
+        student = await Student.get_or_none(id=score.student_id)
+        rows.append({
             'student_id': score.student_id,
-            'student_name': student.name,
+            'student_name': student.name if student else score.student_name,
             'a_total_score': score.a_total_score,
-            'b_total_score': score.b_total_score,
+            'b_total_score': score.b_raw_score,
             'c_total_score': score.c_total_score,
-            'total_score': score.total_score
+            'total_score': score.total_score,
         })
+    rankings = rank_students(rows, total_key='total_score', b_key='b_total_score')
+    for r in rankings:
+        r['rank'] = r.pop('ranking')
     
     return JSONResponse(content={
         'class_id': class_id,

@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store'
 import { ElMessage } from 'element-plus'
-import { User, Avatar, Management } from '@element-plus/icons-vue'
+import { User, Avatar, Management, ArrowDown, Check } from '@element-plus/icons-vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -17,7 +17,7 @@ const roleOptions = [
     value: 'student',
     label: '学生',
     icon: User,
-    color: '#409EFF',
+    color: 'var(--color-primary-600)',
     dashboard: '/student/dashboard',
     description: '查看成绩、上传证书'
   },
@@ -25,7 +25,7 @@ const roleOptions = [
     value: 'teacher',
     label: '教师',
     icon: Avatar,
-    color: '#67C23A',
+    color: 'var(--color-success-600)',
     dashboard: '/teacher/dashboard',
     description: '管理班级、录入成绩'
   },
@@ -33,7 +33,7 @@ const roleOptions = [
     value: 'admin',
     label: '管理员',
     icon: Management,
-    color: '#E6A23C',
+    color: 'var(--color-warning-600)',
     dashboard: '/admin/dashboard',
     description: '系统管理、规则配置'
   }
@@ -76,28 +76,22 @@ const showSwitcher = computed(() => DISABLE_AUTH)
 
 <template>
   <div v-if="showSwitcher" class="role-switcher">
-    <el-dropdown 
-      @command="switchRole" 
-      trigger="click"
-      placement="bottom-end"
-    >
-      <div class="current-role">
+    <el-dropdown trigger="click" placement="bottom-end" @command="switchRole">
+      <button type="button" class="current-role" :aria-label="`切换身份，当前：${currentRoleInfo?.label}`">
         <el-icon :style="{ color: currentRoleInfo?.color }">
           <component :is="currentRoleInfo?.icon" />
         </el-icon>
         <span class="role-text">{{ currentRoleInfo?.label }}</span>
-        <el-icon class="arrow-icon">
-          <i class="el-icon-arrow-down" />
-        </el-icon>
-      </div>
-      
+        <el-icon class="arrow-icon"><ArrowDown /></el-icon>
+      </button>
+
       <template #dropdown>
         <el-dropdown-menu>
           <div class="dropdown-header">
-            <el-tag type="warning" size="small">开发模式</el-tag>
+            <el-tag type="warning" size="small" effect="plain">开发模式</el-tag>
             <span>快速切换身份</span>
           </div>
-          
+
           <el-dropdown-item
             v-for="role in roleOptions"
             :key="role.value"
@@ -113,9 +107,7 @@ const showSwitcher = computed(() => DISABLE_AUTH)
                 <div class="role-name">{{ role.label }}</div>
                 <div class="role-desc">{{ role.description }}</div>
               </div>
-              <el-icon v-if="role.value === currentRole" class="check-icon">
-                <i class="el-icon-check" />
-              </el-icon>
+              <el-icon v-if="role.value === currentRole" class="check-icon"><Check /></el-icon>
             </div>
           </el-dropdown-item>
         </el-dropdown-menu>
@@ -131,56 +123,55 @@ const showSwitcher = computed(() => DISABLE_AUTH)
 }
 
 .current-role {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
+  gap: var(--spacing-2);
+  height: 36px;
+  padding: 0 var(--spacing-3);
+  background: transparent;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  color: var(--text-primary);
   cursor: pointer;
-  transition: all 0.3s ease;
-  border: 1px solid rgba(255, 255, 255, 0.3);
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
 }
 
 .current-role:hover {
-  background: rgba(255, 255, 255, 0.3);
-  transform: translateY(-1px);
+  background: var(--color-gray-50);
+  border-color: var(--border-default);
+}
+
+.current-role:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .role-text {
-  font-size: 14px;
-  font-weight: 500;
-  color: white;
-  letter-spacing: 0.5px;
+  font-size: var(--font-size-sm);
 }
 
 .arrow-icon {
-  color: rgba(255, 255, 255, 0.8);
-  transition: transform 0.3s ease;
-}
-
-.current-role:hover .arrow-icon {
-  transform: translateY(2px);
+  color: var(--text-tertiary);
+  font-size: 12px;
 }
 
 .dropdown-header {
-  padding: 12px 16px 8px;
-  border-bottom: 1px solid #EBEEF5;
-  margin-bottom: 4px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: #606266;
-  font-weight: 500;
+  gap: var(--spacing-2);
+  padding: var(--spacing-3) var(--spacing-4) var(--spacing-2);
+  margin-bottom: var(--spacing-1);
+  border-bottom: 1px solid var(--border-light);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
 }
 
 .role-option {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 4px 0;
-  min-width: 260px;
+  gap: var(--spacing-3);
+  min-width: 240px;
+  padding: var(--spacing-1) 0;
 }
 
 .role-info {
@@ -191,51 +182,43 @@ const showSwitcher = computed(() => DISABLE_AUTH)
 }
 
 .role-name {
-  font-size: 14px;
-  font-weight: 500;
-  color: #303133;
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
 }
 
 .role-desc {
-  font-size: 12px;
-  color: #909399;
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
 }
 
 .check-icon {
-  color: #67C23A;
-  font-size: 16px;
+  color: var(--color-primary-600);
 }
 
 :deep(.el-dropdown-menu__item) {
-  padding: 10px 16px;
+  padding: var(--spacing-2) var(--spacing-4);
 }
 
 :deep(.el-dropdown-menu__item.is-active) {
-  background-color: #f5f7fa;
-  color: #303133;
-}
-
-:deep(.el-dropdown-menu__item:not(.is-disabled):hover) {
-  background-color: #ecf5ff;
+  background: var(--color-primary-50);
 }
 
 :deep(.el-dropdown-menu__item.is-disabled) {
   cursor: default;
-  opacity: 0.6;
+  opacity: 1;
 }
 
-/* 响应式设计 */
-@media (max-width: 768px) {
-  .current-role {
-    padding: 6px 12px;
-  }
-  
+@media (max-width: 640px) {
   .role-text {
-    font-size: 13px;
+    display: none;
   }
-  
+
+  .current-role {
+    padding: 0 var(--spacing-2);
+  }
+
   .role-option {
-    min-width: 220px;
+    min-width: 200px;
   }
 }
 </style>

@@ -43,7 +43,7 @@ const routes = [
   {
     path: '/',
     name: 'Root',
-    component: () => import('../views/Home.vue'),
+    component: Home,
     meta: { requiresAuth: true }
   },
   // 学生路由

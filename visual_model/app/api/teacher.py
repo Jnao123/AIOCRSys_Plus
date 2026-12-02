@@ -1019,12 +1019,16 @@ async def get_class_ranking(
                 "message": "暂无成绩数据"
             }
         
-        sorted_scores = sorted(scores, key=lambda x: x.arithmetic_average, reverse=True)
+        sorted_scores = sorted(scores, key=lambda x: round(x.weighted_average or 0, 4), reverse=True)
         
         rankings = []
+        prev_key, prev_rank = None, 0
         for i, score in enumerate(sorted_scores):
+            k = round(score.weighted_average or 0, 4)
+            rank = prev_rank if k == prev_key else i + 1
+            prev_key, prev_rank = k, rank
             rankings.append({
-                "rank": i + 1,
+                "rank": rank,
                 "student_id": score.student_id,
                 "student_name": score.student_name,
                 "class_name": score.class_name,

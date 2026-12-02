@@ -1,8 +1,8 @@
 <script setup>
-import { onMounted, computed } from 'vue'
+import { onMounted, onBeforeUnmount, computed, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { SwitchButton, Fold, Expand } from '@element-plus/icons-vue'
+import { SwitchButton, Fold, Expand, Menu as MenuIcon } from '@element-plus/icons-vue'
 import AIAssistant from './components/AIAssistant.vue'
 import RoleSwitcher from './components/RoleSwitcher.vue'
 import Sidebar from './components/Sidebar.vue'
@@ -13,126 +13,129 @@ const route = useRoute()
 const userStore = useUserStore()
 const appStore = useAppStore()
 
-const isLoginPage = computed(() => {
-  const publicPages = ['/login', '/register', '/reset-password', '/forgot-password']
-  return publicPages.includes(route.path)
-})
+const PUBLIC_PAGES = ['/login', '/register', '/reset-password', '/forgot-password']
+const ROLE_TEXT = { admin: '管理员', teacher: '教师', student: '学生' }
 
-const isSidebarCollapsed = computed(() => appStore.sidebarCollapsed)
+const isLoginPage = computed(() => PUBLIC_PAGES.includes(route.path))
 
-const isMobile = computed(() => window.innerWidth <= 768)
+// 响应式断点：<=768 抽屉式侧栏；769-1024 默认折叠
+const viewportWidth = ref(window.innerWidth)
+const isMobile = computed(() => viewportWidth.value <= 768)
+const mobileOpen = ref(false)
+const onResize = () => { viewportWidth.value = window.innerWidth }
+
+const sidebarCollapsed = computed(() => !isMobile.value && appStore.sidebarCollapsed)
+
+const toggleSidebar = () => {
+  if (isMobile.value) mobileOpen.value = !mobileOpen.value
+  else appStore.toggleSidebar()
+}
+
+const onKeydown = (e) => {
+  if (e.key === 'Escape' && mobileOpen.value) mobileOpen.value = false
+}
+
+watch(isMobile, (mobile) => { if (!mobile) mobileOpen.value = false })
+watch(() => route.path, () => { mobileOpen.value = false })
 
 onMounted(() => {
   userStore.checkAuth()
+  if (viewportWidth.value <= 1024 && viewportWidth.value > 768) appStore.sidebarCollapsed = true
+  window.addEventListener('resize', onResize, { passive: true })
+  window.addEventListener('keydown', onKeydown)
 })
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onResize)
+  window.removeEventListener('keydown', onKeydown)
+})
+
+const userName = computed(() => userStore.userInfo.name || '用户')
+const roleText = computed(() => ROLE_TEXT[userStore.userInfo.role] || '用户')
 
 const handleLogout = () => {
   userStore.logout()
   ElMessage.success('已退出登录')
   router.push('/login')
 }
-
-const getRoleBadgeClass = (role) => {
-  const classes = {
-    admin: 'badge-error',
-    teacher: 'badge-warning',
-    student: 'badge-success'
-  }
-  return classes[role] || 'badge-primary'
-}
-
-const getRoleText = (role) => {
-  const texts = {
-    admin: '管理员',
-    teacher: '教师',
-    student: '学生'
-  }
-  return texts[role] || '用户'
-}
-
-const toggleMobileSidebar = () => {
-  appStore.toggleSidebar()
-}
 </script>
 
 <template>
-  <div v-if="isLoginPage" class="login-layout">
+  <div v-if="isLoginPage || !userStore.isAuthenticated" class="login-layout">
     <router-view />
   </div>
-  
-  <div v-else-if="userStore.isAuthenticated" class="app-root">
-    <el-container class="layout-container">
-      <el-header class="app-header">
-        <div class="header-content">
-          <div class="header-left">
-            <button class="hamburger-btn" @click="toggleMobileSidebar">
-              <el-icon :size="20">
-                <component :is="isSidebarCollapsed ? 'Expand' : 'Fold'" />
-              </el-icon>
-            </button>
-            
-            <div class="logo-section">
-              <div class="logo-icon">
-                <span class="logo-emoji">🎓</span>
-              </div>
-              <div class="logo-text">
-                <h1 class="logo-title">综测计算助手</h1>
-                <span class="logo-subtitle">智能综测评分系统</span>
-              </div>
-            </div>
-          </div>
-          
-          <div class="header-actions">
-            <RoleSwitcher />
-            
-            <div class="user-profile">
-              <div class="user-avatar">
-                {{ (userStore.userInfo.name || '用户').charAt(0) }}
-              </div>
-              <div class="user-details">
-                <span class="user-name">{{ userStore.userInfo.name || '用户' }}</span>
-                <span :class="['user-role', getRoleBadgeClass(userStore.userInfo.role)]">
-                  {{ getRoleText(userStore.userInfo.role) }}
-                </span>
-              </div>
-            </div>
-            
-            <el-button 
-              class="logout-btn" 
-              @click="handleLogout"
-            >
-              <el-icon><SwitchButton /></el-icon>
-              退出
-            </el-button>
-          </div>
+
+  <div v-else class="app-root">
+    <a href="#main-content" class="skip-link">跳到主要内容</a>
+
+    <header class="app-header">
+      <div class="header-left">
+        <button
+          type="button"
+          class="icon-btn"
+          :aria-label="isMobile ? '打开导航菜单' : (sidebarCollapsed ? '展开侧边栏' : '收起侧边栏')"
+          :aria-expanded="isMobile ? mobileOpen : !sidebarCollapsed"
+          aria-controls="app-sidebar"
+          @click="toggleSidebar"
+        >
+          <el-icon :size="18">
+            <MenuIcon v-if="isMobile" />
+            <Expand v-else-if="sidebarCollapsed" />
+            <Fold v-else />
+          </el-icon>
+        </button>
+
+        <router-link to="/" class="brand" aria-label="综测计算助手 首页">
+          <span class="brand-mark" aria-hidden="true">综</span>
+          <span class="brand-text">
+            <span class="brand-title">综测计算助手</span>
+            <span class="brand-subtitle">智能综测评分系统</span>
+          </span>
+        </router-link>
+      </div>
+
+      <div class="header-actions">
+        <RoleSwitcher />
+
+        <div class="user-chip">
+          <span class="user-avatar" aria-hidden="true">{{ userName.charAt(0) }}</span>
+          <span class="user-meta">
+            <span class="user-name">{{ userName }}</span>
+            <span class="user-role">{{ roleText }}</span>
+          </span>
         </div>
-        
-        <div class="header-decoration">
-          <div class="decoration-circle circle-1"></div>
-          <div class="decoration-circle circle-2"></div>
-          <div class="decoration-circle circle-3"></div>
-        </div>
-      </el-header>
-      
-      <el-container class="content-container">
-        <el-aside :width="isSidebarCollapsed ? '64px' : '220px'" class="sidebar-aside">
-          <Sidebar />
-        </el-aside>
-        <el-main class="main-content">
-          <router-view v-slot="{ Component }">
-            <transition name="fade-slide" mode="out-in">
-              <component :is="Component" />
-            </transition>
-          </router-view>
-        </el-main>
-      </el-container>
-    </el-container>
+
+        <button type="button" class="logout-btn" aria-label="退出登录" @click="handleLogout">
+          <el-icon :size="16"><SwitchButton /></el-icon>
+          <span class="logout-text">退出</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <transition name="fade">
+        <div v-if="isMobile && mobileOpen" class="sidebar-backdrop" aria-hidden="true" @click="mobileOpen = false"></div>
+      </transition>
+
+      <aside
+        id="app-sidebar"
+        class="app-sidebar"
+        :class="{ 'is-collapsed': sidebarCollapsed, 'is-mobile': isMobile, 'is-open': mobileOpen }"
+        aria-label="主导航"
+      >
+        <Sidebar :collapsed="sidebarCollapsed" @navigate="mobileOpen = false" />
+      </aside>
+
+      <main id="main-content" class="app-main" tabindex="-1">
+        <router-view v-slot="{ Component }">
+          <transition name="page" mode="out-in">
+            <component :is="Component" />
+          </transition>
+        </router-view>
+      </main>
+    </div>
 
     <AIAssistant />
-  </div>
-  
-  <div v-else class="login-layout">
-    <router-view />
   </div>
 </template>
 
@@ -142,345 +145,275 @@ const toggleMobileSidebar = () => {
   background: var(--bg-canvas);
 }
 
-.layout-container {
-  min-height: 100vh;
-}
-
-.layout-container > .el-container {
-  flex: 1;
-}
-
-.app-header {
-  background: var(--gradient-primary);
-  color: white;
-  padding: 0;
-  box-shadow: var(--shadow-lg);
-  z-index: var(--z-sticky);
-  height: 72px;
-  position: relative;
-  overflow: hidden;
-}
-
-.header-content {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 100%;
-  padding: 0 var(--spacing-8);
-  position: relative;
-  z-index: 2;
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-4);
-}
-
-.hamburger-btn {
-  display: none;
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-lg);
-  cursor: pointer;
-  align-items: center;
-  justify-content: center;
-  transition: all var(--transition-fast);
-}
-
-.hamburger-btn:hover {
-  background: rgba(255, 255, 255, 0.25);
-}
-
-.header-decoration {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.decoration-circle {
-  position: absolute;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.1);
-}
-
-.circle-1 {
-  width: 200px;
-  height: 200px;
-  top: -100px;
-  right: 10%;
-  animation: float 6s ease-in-out infinite;
-}
-
-.circle-2 {
-  width: 150px;
-  height: 150px;
-  top: -50px;
-  right: 30%;
-  animation: float 8s ease-in-out infinite reverse;
-}
-
-.circle-3 {
-  width: 100px;
-  height: 100px;
-  bottom: -50px;
-  left: 20%;
-  animation: float 7s ease-in-out infinite;
-}
-
-@keyframes float {
-  0%, 100% { transform: translateY(0) rotate(0deg); }
-  50% { transform: translateY(-20px) rotate(180deg); }
-}
-
-.logo-section {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-4);
-}
-
-.logo-icon {
-  width: 48px;
-  height: 48px;
-  background: rgba(255, 255, 255, 0.2);
-  border-radius: var(--radius-xl);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  backdrop-filter: blur(10px);
-}
-
-.logo-emoji {
-  font-size: 28px;
-}
-
-.logo-text {
-  display: flex;
-  flex-direction: column;
-}
-
-.logo-title {
-  font-size: var(--font-size-xl);
-  font-weight: var(--font-weight-bold);
-  margin: 0;
-  letter-spacing: var(--letter-spacing-tight);
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-}
-
-.logo-subtitle {
-  font-size: var(--font-size-xs);
-  opacity: 0.8;
-  letter-spacing: var(--letter-spacing-wide);
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-6);
-}
-
-.user-profile {
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-3);
-  padding: var(--spacing-2) var(--spacing-4);
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: var(--radius-2xl);
-  backdrop-filter: blur(10px);
-}
-
-.user-avatar {
-  width: 36px;
-  height: 36px;
-  background: var(--gradient-accent);
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: var(--font-weight-semibold);
-  font-size: var(--font-size-base);
-  color: white;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
-}
-
-.user-details {
-  display: flex;
-  flex-direction: column;
-}
-
-.user-name {
-  font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
-}
-
-.user-role {
-  font-size: var(--font-size-xs);
-  padding: 1px 8px;
-  border-radius: var(--radius-full);
-  background: rgba(255, 255, 255, 0.2);
-  width: fit-content;
-}
-
-.user-role.badge-success {
-  background: rgba(34, 197, 94, 0.3);
-}
-
-.user-role.badge-warning {
-  background: rgba(245, 158, 11, 0.3);
-}
-
-.user-role.badge-error {
-  background: rgba(239, 68, 68, 0.3);
-}
-
-.logout-btn {
-  background: rgba(255, 255, 255, 0.15);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-  color: white;
-  padding: var(--spacing-2) var(--spacing-4);
-  border-radius: var(--radius-lg);
-  font-weight: var(--font-weight-medium);
-  transition: all var(--transition-fast);
-  display: flex;
-  align-items: center;
-  gap: var(--spacing-2);
-}
-
-.logout-btn:hover {
-  background: rgba(255, 255, 255, 0.25);
-  border-color: rgba(255, 255, 255, 0.5);
-  transform: translateY(-2px);
-}
-
 .login-layout {
   width: 100%;
   min-height: 100vh;
 }
 
-.content-container {
+/* ---------- 顶栏：白底 + 细分隔线 ---------- */
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  height: var(--header-height);
   display: flex;
-  flex: 1;
-  min-height: calc(100vh - 72px);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-4);
+  padding: 0 var(--page-padding);
+  background: rgba(255, 255, 255, 0.92);
+  border-bottom: 1px solid var(--border-light);
 }
 
-.sidebar-aside {
-  background: var(--bg-elevated, #fff);
-  transition: width var(--transition-normal, 0.3s ease);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-.main-content {
-  background: var(--bg-canvas);
-  padding: 0;
-  flex: 1;
-  width: 100%;
-  min-width: 0;
-  overflow-x: hidden;
-}
-
-.fade-slide-enter-active,
-.fade-slide-leave-active {
-  transition: all var(--transition-normal);
-}
-
-.fade-slide-enter-from {
-  opacity: 0;
-  transform: translateY(10px);
-}
-
-.fade-slide-leave-to {
-  opacity: 0;
-  transform: translateY(-10px);
-}
-
-@media (max-width: 1024px) {
-  .header-content {
-    padding: 0 var(--spacing-6);
+@supports (backdrop-filter: blur(8px)) {
+  .app-header {
+    background: rgba(255, 255, 255, 0.8);
+    backdrop-filter: saturate(180%) blur(8px);
   }
-  
-  .logo-subtitle {
+}
+
+.header-left,
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  min-width: 0;
+}
+
+.icon-btn {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color var(--transition-fast), color var(--transition-fast);
+}
+
+.icon-btn:hover {
+  background: var(--color-gray-100);
+  color: var(--text-primary);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-3);
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.brand-mark {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-50);
+  color: var(--color-primary-600);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  line-height: var(--line-height-tight);
+  min-width: 0;
+}
+
+.brand-title {
+  font-size: var(--font-size-base);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.brand-subtitle {
+  margin-top: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.user-chip {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-2);
+  padding-left: var(--spacing-3);
+  border-left: 1px solid var(--border-light);
+}
+
+.user-avatar {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  background: var(--color-gray-100);
+  color: var(--color-gray-700);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.user-meta {
+  display: flex;
+  flex-direction: column;
+  line-height: var(--line-height-tight);
+}
+
+.user-name {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+}
+
+.user-role {
+  margin-top: 2px;
+  font-size: var(--font-size-xs);
+  color: var(--text-tertiary);
+}
+
+.logout-btn {
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: 0 var(--spacing-3);
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-lg);
+  background: #fff;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: color var(--transition-fast), border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.logout-btn:hover {
+  color: var(--color-error-600);
+  border-color: var(--color-error-200);
+  background: var(--color-error-50);
+}
+
+/* ---------- 主体 ---------- */
+.app-body {
+  display: flex;
+  min-height: calc(100vh - var(--header-height));
+}
+
+.app-sidebar {
+  position: sticky;
+  top: var(--header-height);
+  height: calc(100vh - var(--header-height));
+  width: var(--sidebar-width);
+  flex-shrink: 0;
+  background: #fff;
+  border-right: 1px solid var(--border-light);
+  transition: width var(--transition-normal), transform var(--transition-normal);
+  overflow: hidden;
+}
+
+.app-sidebar.is-collapsed {
+  width: var(--sidebar-collapsed-width);
+}
+
+.app-sidebar.is-mobile {
+  position: fixed;
+  left: 0;
+  z-index: var(--z-modal);
+  width: min(80vw, var(--sidebar-width));
+  transform: translateX(-100%);
+  visibility: hidden;
+  transition: transform var(--transition-normal), visibility 0s linear var(--transition-normal);
+}
+
+.app-sidebar.is-mobile.is-open {
+  transform: translateX(0);
+  visibility: visible;
+  box-shadow: var(--shadow-xl);
+  transition: transform var(--transition-normal), visibility 0s;
+}
+
+.sidebar-backdrop {
+  position: fixed;
+  inset: var(--header-height) 0 0 0;
+  z-index: var(--z-modal-backdrop);
+  background: var(--bg-overlay);
+}
+
+.app-main {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+}
+
+/* ---------- 过渡 ---------- */
+.page-enter-active,
+.page-leave-active {
+  transition: opacity var(--transition-fast), transform var(--transition-fast);
+}
+
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+
+.page-leave-to {
+  opacity: 0;
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity var(--transition-normal);
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+/* ---------- 断点 ---------- */
+@media (max-width: 1024px) {
+  .brand-subtitle {
     display: none;
   }
 }
 
 @media (max-width: 768px) {
-  .app-header {
-    height: 64px;
-  }
-  
-  .header-content {
-    padding: 0 var(--spacing-4);
-  }
-  
-  .hamburger-btn {
-    display: flex;
-  }
-  
-  .logo-icon {
-    width: 40px;
-    height: 40px;
-  }
-  
-  .logo-emoji {
-    font-size: 22px;
-  }
-  
-  .logo-title {
-    font-size: var(--font-size-lg);
-  }
-  
-  .user-details {
+  .user-meta,
+  .logout-text {
     display: none;
   }
-  
-  .user-profile {
-    padding: var(--spacing-1);
-    background: transparent;
+
+  .user-chip {
+    padding-left: var(--spacing-2);
   }
-  
+
   .logout-btn {
-    padding: var(--spacing-2);
-  }
-  
-  .content-container {
-    min-height: calc(100vh - 64px);
-  }
-  
-  .sidebar-aside {
-    position: fixed;
-    left: 0;
-    top: 64px;
-    height: calc(100vh - 64px);
-    z-index: var(--z-sticky, 100);
-    width: 220px !important;
-    transform: translateX(0);
-    transition: transform var(--transition-normal, 0.3s ease);
-  }
-  
-  .sidebar-aside:has(.sidebar.is-collapsed) {
-    transform: translateX(-100%);
+    width: 32px;
+    padding: 0;
+    justify-content: center;
   }
 }
 
 @media (max-width: 480px) {
-  .header-content {
-    padding: 0 var(--spacing-3);
+  .brand-title {
+    font-size: var(--font-size-sm);
   }
-  
-  .logo-text {
-    display: none;
-  }
-  
+
   .header-actions {
-    gap: var(--spacing-3);
+    gap: var(--spacing-2);
   }
 }
 </style>

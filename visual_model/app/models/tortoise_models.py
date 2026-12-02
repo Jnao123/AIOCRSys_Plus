@@ -872,3 +872,107 @@ class ChatHistory(Model):
     
     def __str__(self):
         return f"ChatHistory({self.user_id}, {self.role})"
+
+class ImportBatch(Model):
+    """综测数据导入批次（成绩/A·C 分项）"""
+    id = fields.IntField(pk=True)
+    kind = fields.CharField(max_length=20, description="grades / components")
+    academic_year = fields.CharField(max_length=20)
+    semester = fields.CharField(max_length=20, default="all")
+    filename = fields.CharField(max_length=255, null=True)
+    operator = fields.CharField(max_length=50, null=True)
+    total_rows = fields.IntField(default=0)
+    success_rows = fields.IntField(default=0)
+    error_rows = fields.IntField(default=0)
+    report = fields.JSONField(null=True, description="校验报告")
+    status = fields.CharField(max_length=20, default="done")
+    created_at = fields.DatetimeField(auto_now_add=True)
+
+    class Meta:
+        table = "zc_import_batches"
+
+
+class ZcDeclaration(Model):
+    """综测项目申报"""
+    id = fields.IntField(pk=True)
+    student_id = fields.CharField(max_length=50)
+    student_name = fields.CharField(max_length=100, null=True)
+    class_name = fields.CharField(max_length=50, null=True)
+    academic_year = fields.CharField(max_length=20)
+    semester = fields.CharField(max_length=20, default="all")
+    category = fields.CharField(max_length=5, description="A1/A2/A3/C1-C4")
+    rule_code = fields.CharField(max_length=50, null=True)
+    item_name = fields.CharField(max_length=255)
+    params = fields.JSONField(null=True, description="value/count/award/rank/level/order 等")
+    claimed_score = fields.FloatField(default=0.0)
+    approved_score = fields.FloatField(null=True)
+    group = fields.CharField(max_length=50, null=True)
+    evidence = fields.TextField(null=True, description="佐证材料说明/文件路径")
+    status = fields.CharField(max_length=20, default="pending", description="pending/approved/rejected")
+    reviewer = fields.CharField(max_length=50, null=True)
+    review_comment = fields.TextField(null=True)
+    reviewed_at = fields.DatetimeField(null=True)
+    created_at = fields.DatetimeField(auto_now_add=True)
+    updated_at = fields.DatetimeField(auto_now=True)
+
+    class Meta:
+        table = "zc_declarations"
+        indexes = [("student_id",), ("academic_year", "status")]
+
+
+class ZcAlert(Model):
+    """综测结果校验告警"""
+    id = fields.IntField(pk=True)
+    student_id = fields.CharField(max_length=50)
+    student_name = fields.CharField(max_length=100, null=True)
+    academic_year = fields.CharField(max_length=20)
+    semester = fields.CharField(max_length=20, default="all")
+    level = fields.CharField(max_length=10)
+    code = fields.CharField(max_length=30)
+    message = fields.TextField()
+    resolved = fields.BooleanField(default=False)
+    created_at = fields.DatetimeField(auto_now_add=True)
+
+    class Meta:
+        table = "zc_alerts"
+        indexes = [("academic_year", "resolved")]
+
+
+class ZcPublicity(Model):
+    """综测结果公示（默认 3 天）"""
+    id = fields.IntField(pk=True)
+    academic_year = fields.CharField(max_length=20)
+    semester = fields.CharField(max_length=20, default="all")
+    class_name = fields.CharField(max_length=50, null=True)
+    round = fields.IntField(default=1)
+    start_at = fields.DatetimeField()
+    end_at = fields.DatetimeField()
+    status = fields.CharField(max_length=20, default="active", description="active/closed/final")
+    operator = fields.CharField(max_length=50, null=True)
+    snapshot = fields.JSONField(null=True)
+    created_at = fields.DatetimeField(auto_now_add=True)
+
+    class Meta:
+        table = "zc_publicities"
+
+
+class ZcAppeal(Model):
+    """公示期申诉"""
+    id = fields.IntField(pk=True)
+    publicity_id = fields.IntField(null=True)
+    student_id = fields.CharField(max_length=50)
+    student_name = fields.CharField(max_length=100, null=True)
+    academic_year = fields.CharField(max_length=20)
+    semester = fields.CharField(max_length=20, default="all")
+    category = fields.CharField(max_length=5, null=True)
+    reason = fields.TextField()
+    expected_score = fields.FloatField(null=True)
+    status = fields.CharField(max_length=20, default="pending", description="pending/accepted/rejected")
+    handler = fields.CharField(max_length=50, null=True)
+    reply = fields.TextField(null=True)
+    adjusted_score = fields.FloatField(null=True)
+    handled_at = fields.DatetimeField(null=True)
+    created_at = fields.DatetimeField(auto_now_add=True)
+
+    class Meta:
+        table = "zc_appeals"
