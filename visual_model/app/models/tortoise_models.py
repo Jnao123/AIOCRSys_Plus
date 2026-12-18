@@ -316,6 +316,15 @@ class ComprehensiveScore(Model):
         "models.Student", related_name="comprehensive_scores", null=True
     )
     
+    @property
+    def b_total_score(self) -> float:
+        """兼容旧字段：B 原始分（百分制）等同于 b_raw_score。"""
+        return self.b_raw_score
+
+    @b_total_score.setter
+    def b_total_score(self, value: float) -> None:
+        self.b_raw_score = value
+
     class Meta:
         table = "comprehensive_scores"
         table_description = "综测类别总成绩表"
@@ -929,6 +938,7 @@ class ZcAlert(Model):
     semester = fields.CharField(max_length=20, default="all")
     level = fields.CharField(max_length=10)
     code = fields.CharField(max_length=30)
+    field_key = fields.CharField(max_length=50, null=True, description="告警字段，如 b_weighted/total，用于区分同 code")
     message = fields.TextField()
     resolved = fields.BooleanField(default=False)
     created_at = fields.DatetimeField(auto_now_add=True)

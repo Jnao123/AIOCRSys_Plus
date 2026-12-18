@@ -8,10 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from typing import Dict
 
 from app.models.auth import (
-    UserLogin, Token, TokenData, UserCreate, UserResponse,
+    UserLogin, Token, TokenData, UserCreate, UserResponse, UserRole,
     PasswordResetRequest, PasswordResetConfirm, PasswordChange
 )
-from app.models.tortoise_models import User
+from app.models.tortoise_models import Student, User
 from app.core.security import verify_password, create_access_token, get_password_hash
 from app.core.auth_middleware import get_current_user
 from app.core.email_service import email_service, generate_reset_token, generate_verification_code
@@ -29,6 +29,13 @@ async def register(user_create: UserCreate):
     创建新用户账号
     """
     try:
+        # 公开注册仅允许创建学生账号，防止自注册提权为教师/管理员
+        if user_create.role != UserRole.STUDENT:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="仅支持学生账号自助注册，教师/管理员账号请联系管理员创建"
+            )
+
         existing_user = await User.filter(username=user_create.username).first()
         if existing_user:
             raise HTTPException(
@@ -50,6 +57,17 @@ async def register(user_create: UserCreate):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="学号已被注册"
+                )
+            student = await Student.filter(id=user_create.student_id).first()
+            if not student:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="学号不存在，请先联系管理员核对学生档案"
+                )
+            if not user_create.real_name or student.name != user_create.real_name.strip():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="学号与姓名不匹配"
                 )
         
         user = await User.create(
@@ -92,7 +110,7 @@ async def register(user_create: UserCreate):
         logger.error(f"用户注册失败: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"注册失败: {str(e)}"
+            detail="注册失败，请稍后重试"
         )
 
 
@@ -158,7 +176,7 @@ async def login(user_login: UserLogin):
         logger.error(f"登录处理失败: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"登录失败: {str(e)}"
+            detail="登录失败，请稍后重试"
         )
 
 
@@ -202,7 +220,7 @@ async def get_current_user_info(current_user: TokenData = Depends(get_current_us
         logger.error(f"获取用户信息失败: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"获取用户信息失败: {str(e)}"
+            detail="获取用户信息失败，请稍后重试"
         )
 
 
@@ -265,7 +283,7 @@ async def request_password_reset(request: PasswordResetRequest):
         logger.error(f"密码重置请求失败: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"密码重置请求失败: {str(e)}"
+            detail="密码重置请求失败，请稍后重试"
         )
 
 
@@ -319,7 +337,7 @@ async def confirm_password_reset(confirm: PasswordResetConfirm):
         logger.error(f"密码重置确认失败: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"密码重置失败: {str(e)}"
+            detail="密码重置失败，请稍后重试"
         )
 
 
@@ -362,7 +380,7 @@ async def change_password(
         logger.error(f"修改密码失败: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"修改密码失败: {str(e)}"
+            detail="修改密码失败，请稍后重试"
         )
 
 

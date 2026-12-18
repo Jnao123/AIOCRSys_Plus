@@ -795,3 +795,124 @@ def check_resource_leak():
             }
     
     return ResourceLeakChecker()
+
+
+# ---------------------------------------------------------------------------
+# 所有测试默认重定向到临时库，包括历史测试的 app lifespan，避免误写正式库。
+# ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def protect_production_database(tmp_path, monkeypatch):
+    test_url = f"sqlite:///{tmp_path / 'pytest_guard.db'}"
+    monkeypatch.setattr(settings, "DATABASE_URL", test_url)
+    try:
+        from app.core.db_connection import get_db_connection_manager
+        manager = get_db_connection_manager()
+        monkeypatch.setattr(manager, "db_url", test_url)
+        monkeypatch.setattr(manager, "tortoise_config", {
+            "connections": {"default": test_url},
+            "apps": {"models": {
+                "models": ["app.models.tortoise_models", "aerich.models"],
+                "default_connection": "default",
+            }},
+        })
+        monkeypatch.setattr(manager, "_initialized", False)
+    except Exception:
+        # 某些纯单元测试可能尚未导入数据库模块，不影响测试本身。
+        pass
+    yield
+
+
+# ---------------------------------------------------------------------------
+# 综测主链路测试：每个用例独立临时库，不经过正式 database.db，也不启动 OCR。
+# ---------------------------------------------------------------------------
+@pytest.fixture
+async def zc_db(tmp_path, monkeypatch):
+    """初始化独立临时 SQLite，并确保用例结束后关闭连接。"""
+    db_path = tmp_path / "zc_test.db"
+    monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite:///{db_path}")
+    monkeypatch.setattr(settings, "DISABLE_AUTH", False)
+    if Tortoise.apps:
+        await Tortoise.close_connections()
+    await Tortoise.init(
+        db_url=f"sqlite:///{db_path}",
+        modules={"models": ["app.models.tortoise_models"]},
+    )
+    await Tortoise.generate_schemas()
+    from app.core.db_connection import get_db_connection_manager
+    await get_db_connection_manager()._ensure_zc_alert_columns()
+    # 认证依赖会校验用户状态，为测试令牌准备对应的用户档案
+    from app.models.tortoise_models import User
+    from app.core.security import get_password_hash
+    for username, role, sid in [
+        ("admin", "admin", None),
+        ("teacher", "teacher", None),
+        ("student", "student", "202400502101"),
+        ("other", "student", "202400502102"),
+    ]:
+        await User.create(
+            username=username, password=get_password_hash("test123456"),
+            role=role, student_id=sid, is_active=True,
+        )
+    yield str(db_path)
+    await Tortoise.close_connections()
+
+
+@pytest.fixture
+def zc_app(zc_db):
+    """只创建 ASGI 应用，不执行会预热 OCR 的 lifespan。"""
+    from app.core.app_factory import create_app
+    return create_app()
+
+
+@pytest.fixture
+async def zc_client(zc_app):
+    transport = ASGITransport(app=zc_app)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        yield ac
+
+
+@pytest.fixture
+def zc_tokens():
+    """生成三种角色的 JWT；user_id 对学生即学号。"""
+    from app.core.security import create_access_token
+
+    def _tokens(student_id: str = "202400502101"):
+        return {
+            "admin": create_access_token({"user_id": "1", "username": "admin", "role": "admin"}),
+            "teacher": create_access_token({"user_id": "2", "username": "teacher", "role": "teacher"}),
+            "student": create_access_token({
+                "user_id": student_id, "username": "student", "role": "student"
+            }),
+            "other_student": create_access_token({
+                "user_id": "202400502102", "username": "other", "role": "student"
+            }),
+        }
+
+    return _tokens
+
+
+@pytest.fixture
+def zc_headers():
+    def _headers(token: str):
+        return {"Authorization": f"Bearer {token}"}
+    return _headers
+
+
+@pytest.fixture
+def zc_make_students(zc_db):
+    """创建测试学生档案。"""
+    async def _make(students):
+        from app.models.tortoise_models import Student
+        created = []
+        for item in students:
+            values = {
+                "id": item["id"],
+                "name": item.get("name", item["id"]),
+                "college": item.get("college", "计算机学院"),
+                "major": item.get("major", "网络工程"),
+                "class_name": item.get("class_name", "240521"),
+                "grade": item.get("grade", "2024"),
+            }
+            created.append(await Student.create(**values))
+        return created
+    return _make

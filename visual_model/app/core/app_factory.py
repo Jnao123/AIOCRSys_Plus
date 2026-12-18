@@ -136,7 +136,7 @@ async def lifespan(app: FastAPI):
 
 def setup_middleware(app: FastAPI):
     """配置中间件"""
-    allowed_origins = [
+    default_origins = [
         "http://localhost:5173",
         "http://localhost:5174",
         "http://localhost:5175",
@@ -144,7 +144,6 @@ def setup_middleware(app: FastAPI):
         "http://localhost:5177",
         "http://localhost:5178",
         "http://localhost:8080",
-        "http://localhost:8010",
         "http://localhost:8010",
         "http://localhost:8011",
         "http://localhost:8012",
@@ -164,12 +163,17 @@ def setup_middleware(app: FastAPI):
         "http://127.0.0.1:8004",
         "http://127.0.0.1:8005",
         "http://127.0.0.1:8006",
-        "http://127.0.0.1:8010",
         "http://127.0.0.1:8011",
         "http://127.0.0.1:8012",
         "http://127.0.0.1:8013",
         "http://127.0.0.1:8014",
     ]
+    # 合并配置中的域名并去重，支持通过环境变量配置局域网/生产前端地址
+    allowed_origins = list(dict.fromkeys(
+        default_origins
+        + list(settings.ALLOWED_ORIGINS or [])
+        + list(settings.BACKEND_CORS_ORIGINS or [])
+    ))
     
     app.add_middleware(
         CORSMiddleware,

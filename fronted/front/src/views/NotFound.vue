@@ -23,11 +23,11 @@ const goHome = () => {
   if (userStore.isAuthenticated) {
     const role = userStore.userInfo.role
     const roleRoutes = {
-      student: '/student/dashboard',
-      teacher: '/teacher/dashboard',
-      admin: '/admin/dashboard'
+      student: '/xsd',
+      teacher: '/js',
+      admin: '/gly'
     }
-    router.push(roleRoutes[role] || '/student/dashboard')
+    router.push(roleRoutes[role] || '/login')
   } else {
     router.push('/login')
   }

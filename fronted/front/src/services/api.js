@@ -86,6 +86,10 @@ const setupInterceptors = (instance, name = 'API') => {
         console.log(`[${name} Response] ${response.config.url}`, response.data)
       }
       
+      // 仅下载等需要响应头的请求显式要求完整响应，其他接口保持返回响应体。
+      if (response.config?.returnResponse) {
+        return response
+      }
       return response.data
     },
     async error => {
@@ -118,9 +122,17 @@ export const unwrapApiData = (response) => {
 const formatBackendError = (data) => {
   if (!data) return null
   
+  const validationDetails = Array.isArray(data.detail) ? data.detail : []
+  const validationMessage = validationDetails
+    .map(item => {
+      const location = Array.isArray(item.loc) ? item.loc.slice(1).join('.') : ''
+      return [location, item.msg].filter(Boolean).join('：')
+    })
+    .join('；')
   const errorInfo = {
     code: data.error_code || data.code || null,
-    message: data.error_message || data.message || data.detail || null,
+    message: data.error_message || data.message ||
+      (typeof data.detail === 'string' ? data.detail : validationMessage) || null,
     details: data.details || [],
     suggestion: null
   }
@@ -237,7 +249,17 @@ const handleErrorResponse = async (error, name = 'API') => {
     return Promise.reject(formattedError)
   }
   
-  const { status, data } = response
+  const { status } = response
+  let data = response.data
+  // 文件下载请求的错误体也会是 Blob，读取后才能展示后端的具体错误信息。
+  if (typeof Blob !== 'undefined' && data instanceof Blob && data.type.includes('application/json')) {
+    try {
+      data = JSON.parse(await data.text())
+      response.data = data
+    } catch {
+      // 保留原始 Blob，后续按 HTTP 状态生成提示。
+    }
+  }
   const backendError = formatBackendError(data)
   
   if (status === 401) {
@@ -715,6 +737,88 @@ export const comprehensiveScoreAPI = {
 
   deleteConfig: (configId) =>
     api.delete(`/v1/comprehensive-score/config/${configId}`)
+}
+
+// 综测 2025-2026 工作台。路径均相对于 /api，响应由拦截器解包。
+const zcPath = (suffix = '') => `/v1/zc${suffix}`
+
+const zcImport = (kind, file, options = {}) => {
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('academic_year', options.academic_year || '2025-2026')
+  formData.append('semester', options.semester || 'all')
+  formData.append('create_missing', options.create_missing !== false)
+  return api.post(zcPath(`/import/${kind}`), formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 180000,
+    showLoading: false
+  })
+}
+
+export const zcAPI = {
+  getRules: () => api.get(zcPath('/rules')),
+  getMeta: (academicYear = '2025-2026') =>
+    api.get(zcPath('/meta'), { params: { academic_year: academicYear } }),
+
+  importGrades: (file, options) => zcImport('grades', file, options),
+  importComponents: (file, options) => zcImport('components', file, options),
+  getImportBatches: (params = {}) => api.get(zcPath('/import/batches'), { params }),
+
+  getDeclarations: (params = {}) => api.get(zcPath('/declarations'), { params }),
+  createDeclaration: (data) => api.post(zcPath('/declarations'), data),
+  cancelDeclaration: (id) => api.delete(zcPath(`/declarations/${id}`)),
+  reviewDeclaration: (id, data) => api.post(zcPath(`/declarations/${id}/review`), data),
+
+  calculate: (data) => api.post(zcPath('/calculate'), data, { timeout: 180000 }),
+  getResults: (params = {}) => api.get(zcPath('/results'), { params }),
+  getMyOverview: (params = {}) => api.get(zcPath('/my/overview'), { params }),
+
+  getAlerts: (params = {}) => api.get(zcPath('/alerts'), { params }),
+  resolveAlert: (id, resolved = true) =>
+    api.post(zcPath(`/alerts/${id}/resolve`), { resolved }),
+
+  startPublicity: (data) => api.post(zcPath('/publicity/start'), data),
+  getPublicity: (params = {}) => api.get(zcPath('/publicity'), { params }),
+  getCurrentPublicity: (params = {}) => api.get(zcPath('/publicity/current'), { params }),
+  getPublicitySnapshot: (id) => api.get(zcPath(`/publicity/${id}/snapshot`)),
+  closePublicity: (id, final = false) =>
+    api.post(zcPath(`/publicity/${id}/close`), { final }),
+
+  getAppeals: (params = {}) => api.get(zcPath('/appeals'), { params }),
+  createAppeal: (data) => api.post(zcPath('/appeals'), data),
+  handleAppeal: (id, data) => api.post(zcPath(`/appeals/${id}/handle`), data),
+
+  // 拦截器返回 Blob；文件名从 Content-Disposition 解析（见 zcDownloadFilename）。
+  exportResults: (params = {}) => api.get(zcPath('/export'), {
+    params,
+    responseType: 'blob',
+    returnResponse: true,
+    timeout: 120000
+  })
+}
+
+export const zcDownloadFilename = (headers, fallback = '综测结果.xlsx') => {
+  const disposition = headers?.['content-disposition'] || headers?.get?.('content-disposition') || ''
+  const utf8 = disposition.match(/filename\*=UTF-8''([^;]+)/i)
+  const plain = disposition.match(/filename="?([^";]+)"?/i)
+  const raw = utf8?.[1] || plain?.[1]
+  if (!raw) return fallback
+  try {
+    return decodeURIComponent(raw.trim())
+  } catch {
+    return raw.trim() || fallback
+  }
+}
+
+export const saveBlobDownload = (blob, filename) => {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export const excelFillAPI = {

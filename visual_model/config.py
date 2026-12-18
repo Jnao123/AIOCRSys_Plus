@@ -5,6 +5,8 @@
 使用 Pydantic Settings 进行配置管理和验证
 """
 
+import secrets
+import warnings
 from pathlib import Path
 from typing import List, Set
 from pydantic import Field, field_validator, computed_field
@@ -256,8 +258,8 @@ class Settings(BaseSettings):
         return v_upper
     
     JWT_SECRET_KEY: str = Field(
-        default="your-secret-key-change-in-production",
-        description="JWT密钥"
+        default="",
+        description="JWT密钥（生产环境必须通过环境变量配置；未配置时启动生成随机临时密钥）"
     )
     JWT_ALGORITHM: str = Field(
         default="HS256",
@@ -314,6 +316,14 @@ class Settings(BaseSettings):
     def __init__(self, **kwargs):
         """初始化配置，确保必要的目录存在"""
         super().__init__(**kwargs)
+        if not self.JWT_SECRET_KEY or self.JWT_SECRET_KEY == "your-secret-key-change-in-production":
+            # 不再使用硬编码默认密钥；未配置时生成进程级随机密钥并告警
+            self.JWT_SECRET_KEY = secrets.token_urlsafe(48)
+            warnings.warn(
+                "JWT_SECRET_KEY 未配置，已生成随机临时密钥；生产环境请在 .env 中配置固定密钥，否则重启后已签发令牌将失效",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         self.UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
         self.LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
         (BASE_DIR / "data").mkdir(parents=True, exist_ok=True)

@@ -18,7 +18,7 @@ const roleOptions = [
     label: '学生',
     icon: User,
     color: 'var(--color-primary-600)',
-    dashboard: '/student/dashboard',
+    dashboard: '/xsd',
     description: '查看成绩、上传证书'
   },
   {
@@ -26,7 +26,7 @@ const roleOptions = [
     label: '教师',
     icon: Avatar,
     color: 'var(--color-success-600)',
-    dashboard: '/teacher/dashboard',
+    dashboard: '/js',
     description: '管理班级、录入成绩'
   },
   {
@@ -34,7 +34,7 @@ const roleOptions = [
     label: '管理员',
     icon: Management,
     color: 'var(--color-warning-600)',
-    dashboard: '/admin/dashboard',
+    dashboard: '/gly',
     description: '系统管理、规则配置'
   }
 ]

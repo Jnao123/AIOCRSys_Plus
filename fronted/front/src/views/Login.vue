@@ -397,11 +397,11 @@ const handleLogin = async () => {
     // 根据角色跳转到不同页面
     setTimeout(() => {
       const roleRoutes = {
-        student: '/student/dashboard',
-        teacher: '/teacher/dashboard',
-        admin: '/admin/dashboard'
+        student: '/xsd',
+        teacher: '/js',
+        admin: '/gly'
       }
-      router.push(roleRoutes[userInfoResponse.role] || '/')
+      router.push(roleRoutes[userInfoResponse.role] || '/403')
     }, 500)
   } catch (error) {
     console.error('Login error:', error)

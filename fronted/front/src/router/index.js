@@ -1,13 +1,17 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { useUserStore } from '@/store'
 import { ElMessage } from 'element-plus'
+import { getRoleHome } from '@/utils/role-home'
 
 // 开发模式配置：允许访问登录注册页面
 const DISABLE_AUTH = import.meta.env.VITE_DISABLE_AUTH === 'true'
+const TEACHER_ADMIN = ['teacher', 'admin']
+const ALL_ROLES = ['student', 'teacher', 'admin']
 
-// 路由懒加载
 const Login = () => import('../views/Login.vue')
+const ForgotPassword = () => import('../views/ForgotPassword.vue')
 const Home = () => import('../views/Home.vue')
+const Forbidden = () => import('../views/Forbidden.vue')
 const StudentDashboard = () => import('../views/StudentDashboard.vue')
 const TeacherDashboard = () => import('../views/TeacherDashboard.vue')
 const AdminDashboard = () => import('../views/AdminDashboard.vue')
@@ -17,7 +21,6 @@ const ResultList = () => import('../views/ResultList.vue')
 const RuleUpload = () => import('../views/RuleUpload.vue')
 const ScoreUpload = () => import('../views/ScoreUpload.vue')
 const ScoreAnalysis = () => import('../views/ScoreAnalysis.vue')
-const ForgotPassword = () => import('../views/ForgotPassword.vue')
 const DatabaseManager = () => import('../components/DatabaseManager.vue')
 const ComprehensiveScoreConfig = () => import('../views/ComprehensiveScoreConfig.vue')
 const LicenseManagement = () => import('../views/LicenseManagement.vue')
@@ -25,181 +28,76 @@ const SystemMonitor = () => import('../views/SystemMonitor.vue')
 const StudentList = () => import('../views/StudentList.vue')
 const ScoreVisualization = () => import('../views/ScoreVisualization.vue')
 const ClassRanking = () => import('../views/ClassRanking.vue')
+const ZcResult = () => import('../views/zc/ZcResult.vue')
+const ZcDeclarations = () => import('../views/zc/ZcDeclarations.vue')
+const ZcImport = () => import('../views/zc/ZcImport.vue')
+const ZcAlerts = () => import('../views/zc/ZcAlerts.vue')
+const ZcPublicity = () => import('../views/zc/ZcPublicity.vue')
 
-// 路由配置
-const routes = [
-  {
-    path: '/login',
-    name: 'Login',
-    component: Login,
-    meta: { requiresAuth: false }
-  },
-  {
-    path: '/forgot-password',
-    name: 'ForgotPassword',
-    component: ForgotPassword,
-    meta: { requiresAuth: false }
-  },
-  {
-    path: '/',
-    name: 'Root',
-    component: Home,
-    meta: { requiresAuth: true }
-  },
-  // 学生路由
-  {
-    path: '/student',
-    meta: { requiresAuth: true, roles: ['student'] },
-    children: [
-      {
-        path: 'dashboard',
-        name: 'StudentDashboard',
-        component: StudentDashboard,
-        meta: { title: '学生主页', roles: ['student'] }
-      },
-      {
-        path: 'upload',
-        name: 'StudentUpload',
-        component: MaterialUpload,
-        meta: { title: '材料上传', roles: ['student'] }
-      },
-      {
-        path: 'analysis',
-        name: 'StudentAnalysis',
-        component: Analysis,
-        meta: { title: '材料分析', roles: ['student'] }
-      },
-      {
-        path: 'results',
-        name: 'StudentResults',
-        component: ResultList,
-        meta: { title: '结果列表', roles: ['student'] }
-      }
-    ]
-  },
-  // 教师路由
-  {
-    path: '/teacher',
-    meta: { requiresAuth: true, roles: ['teacher'] },
-    children: [
-      {
-        path: 'dashboard',
-        name: 'TeacherDashboard',
-        component: TeacherDashboard,
-        meta: { title: '教师主页', roles: ['teacher'] }
-      },
-      {
-        path: 'upload',
-        name: 'TeacherScoreUpload',
-        component: ScoreUpload,
-        meta: { title: '成绩上传', roles: ['teacher'] }
-      },
-      {
-        path: 'students',
-        name: 'StudentList',
-        component: StudentList,
-        meta: { title: '学生列表', roles: ['teacher'] }
-      },
-      {
-        path: 'analysis',
-        name: 'TeacherScoreAnalysis',
-        component: ScoreAnalysis,
-        meta: { title: '成绩分析', roles: ['teacher'] }
-      },
-      {
-        path: 'visualization',
-        name: 'ScoreVisualization',
-        component: ScoreVisualization,
-        meta: { title: '成绩可视化分析', roles: ['teacher'] }
-      },
-      {
-        path: 'ranking',
-        name: 'ClassRanking',
-        component: ClassRanking,
-        meta: { title: '班级排名', roles: ['teacher'] }
-      },
-      {
-        path: 'results',
-        name: 'TeacherResults',
-        component: ResultList,
-        meta: { title: '结果列表', roles: ['teacher'] }
-      }
-    ]
-  },
-  // 管理员路由
-  {
-    path: '/admin',
-    meta: { requiresAuth: true, roles: ['admin'] },
-    children: [
-      {
-        path: 'dashboard',
-        name: 'AdminDashboard',
-        component: AdminDashboard,
-        meta: { title: '管理员主页', roles: ['admin'] }
-      },
-      {
-        path: 'upload',
-        name: 'AdminRuleUpload',
-        component: RuleUpload,
-        meta: { title: '规则上传', roles: ['admin'] }
-      },
-      {
-        path: 'rules',
-        name: 'AdminRules',
-        redirect: '/admin/upload',
-        meta: { title: '规则列表', roles: ['admin'] }
-      },
-      {
-        path: 'database',
-        name: 'DatabaseManager',
-        component: DatabaseManager,
-        meta: { title: '数据库管理', roles: ['admin'] }
-      },
-      {
-        path: 'comprehensive-score-config',
-        name: 'ComprehensiveScoreConfig',
-        component: ComprehensiveScoreConfig,
-        meta: { title: '综测配置管理', roles: ['admin'] }
-      },
-      {
-        path: 'license',
-        name: 'LicenseManagement',
-        component: LicenseManagement,
-        meta: { title: '授权码管理', roles: ['admin'] }
-      },
-      {
-        path: 'system-monitor',
-        name: 'SystemMonitor',
-        component: SystemMonitor,
-        meta: { title: '系统监控', roles: ['admin'] }
-      }
-    ]
-  },
-  // 通用路由（需要权限控制）
+const route = (path, name, component, roles, title, extra = {}) => ({
+  path,
+  name,
+  component,
+  meta: { requiresAuth: true, title, ...(roles ? { roles } : {}), ...extra }
+})
+
+const redirect = (path, name, to, roles = ALL_ROLES, extraMeta = {}) => ({
+  path,
+  name,
+  redirect: to,
+  meta: { requiresAuth: true, roles, ...extraMeta }
+})
+
+// 导出路由定义供轻量契约测试使用，测试无需挂载应用。
+export const routes = [
+  { path: '/login', name: 'Login', component: Login, meta: { requiresAuth: false } },
+  { path: '/forgot-password', name: 'ForgotPassword', component: ForgotPassword, meta: { requiresAuth: false } },
+  { path: '/', name: 'Root', component: Home, meta: { requiresAuth: true } },
+  route('/403', 'Forbidden', Forbidden, null, '无权访问'),
+
+  // 短路由与角色首页
+  route('/xsd', 'StudentHome', StudentDashboard, ['student'], '学生主页'),
+  route('/js', 'TeacherHome', TeacherDashboard, ['teacher'], '教师主页'),
+  route('/gly', 'AdminHome', AdminDashboard, ['admin'], '管理员主页'),
+  route('/clsc', 'MaterialUploadShort', MaterialUpload, ['student'], '材料上传', { menu: '/clsc' }),
+  route('/zs', 'ZcResult', ZcResult, ALL_ROLES, '综测结果', { menu: '/zs' }),
+  route('/sb', 'ZcDeclarations', ZcDeclarations, ALL_ROLES, '项目申报与审核', { menu: '/sb' }),
+  route('/cjdr', 'ZcImport', ZcImport, TEACHER_ADMIN, '综测数据导入', { menu: '/cjdr' }),
+  route('/gj', 'ZcAlerts', ZcAlerts, TEACHER_ADMIN, '异常告警', { menu: '/gj' }),
+  route('/gs', 'ZcPublicity', ZcPublicity, ALL_ROLES, '公示与申诉', { menu: '/gs' }),
+
+  // 旧角色首页与综测入口：直接指向新地址，避免多次跳转。
+  redirect('/student/dashboard', 'StudentDashboard', '/xsd', ['student']),
+  redirect('/student/upload', 'StudentUpload', '/clsc', ['student']),
+  redirect('/student/results', 'StudentResults', '/zs', ['student']),
+  route('/student/analysis', 'StudentAnalysis', Analysis, ['student'], '材料分析', { menu: '/analysis/material' }),
+
+  redirect('/teacher/dashboard', 'TeacherDashboard', '/js', ['teacher']),
+  redirect('/teacher/upload', 'TeacherScoreUploadRedirect', '/upload/score', ['teacher']),
+  route('/teacher/students', 'StudentList', StudentList, ['teacher'], '学生列表', { menu: '/teacher/students' }),
+  route('/teacher/analysis', 'TeacherScoreAnalysis', ScoreAnalysis, ['teacher'], '成绩分析', { menu: '/analysis/score' }),
+  route('/teacher/visualization', 'ScoreVisualization', ScoreVisualization, ['teacher'], '成绩可视化分析', { menu: '/teacher/visualization' }),
+  route('/teacher/ranking', 'ClassRanking', ClassRanking, ['teacher'], '班级排名'),
+  redirect('/teacher/results', 'TeacherResults', '/zs', ['teacher']),
+
+  redirect('/admin/dashboard', 'AdminDashboard', '/gly', ['admin']),
+  redirect('/admin/upload', 'AdminRuleUpload', '/upload/rule', ['admin']),
+  redirect('/admin/rules', 'AdminRules', '/upload/rule', ['admin']),
+  route('/admin/database', 'DatabaseManager', DatabaseManager, ['admin'], '数据库管理', { menu: '/admin/database' }),
+  route('/admin/comprehensive-score-config', 'ComprehensiveScoreConfig', ComprehensiveScoreConfig, ['admin'], '综测配置管理', { menu: '/admin/comprehensive-score-config' }),
+  route('/admin/license', 'LicenseManagement', LicenseManagement, ['admin'], '授权码管理', { menu: '/admin/license' }),
+  route('/admin/system-monitor', 'SystemMonitor', SystemMonitor, ['admin'], '系统监控', { menu: '/admin/system-monitor' }),
+
+  // 保留原有通用上传、分析页面。
   {
     path: '/upload',
     name: 'Upload',
     redirect: '/upload/material',
     meta: { requiresAuth: true },
     children: [
-      {
-        path: 'material',
-        name: 'MaterialUpload',
-        component: MaterialUpload,
-        meta: { title: '材料上传', roles: ['student'] }
-      },
-      {
-        path: 'rule',
-        name: 'RuleUpload',
-        component: RuleUpload,
-        meta: { title: '规则上传', roles: ['admin'] }
-      },
-      {
-        path: 'score',
-        name: 'ScoreUpload',
-        component: ScoreUpload,
-        meta: { title: '成绩上传', roles: ['teacher'] }
-      }
+      route('material', 'MaterialUpload', MaterialUpload, ['student'], '材料上传', { menu: '/clsc' }),
+      route('rule', 'RuleUpload', RuleUpload, ['admin'], '规则上传', { menu: '/upload/rule' }),
+      route('score', 'ScoreUpload', ScoreUpload, ['teacher'], '成绩上传', { menu: '/upload/score' })
     ]
   },
   {
@@ -208,126 +106,77 @@ const routes = [
     redirect: '/analysis/material',
     meta: { requiresAuth: true },
     children: [
-      {
-        path: 'material',
-        name: 'MaterialAnalysis',
-        component: Analysis,
-        meta: { title: '材料分析', roles: ['student', 'teacher', 'admin'] }
-      },
-      {
-        path: 'score',
-        name: 'ScoreAnalysis',
-        component: ScoreAnalysis,
-        meta: { title: '成绩分析', roles: ['teacher', 'admin'] }
-      }
+      route('material', 'MaterialAnalysis', Analysis, ALL_ROLES, '材料分析', { menu: '/analysis/material' }),
+      route('score', 'ScoreAnalysis', ScoreAnalysis, TEACHER_ADMIN, '成绩分析', { menu: '/analysis/score' })
     ]
   },
-  {
-    path: '/results',
-    name: 'ResultList',
-    component: ResultList,
-    meta: { requiresAuth: true, title: '结果列表', roles: ['student', 'teacher', 'admin'] }
-  },
-  // 404页面
-  {
-    path: '/:pathMatch(.*)*',
-    redirect: '/'
-  }
+
+  // 旧结果页统一进入真实综测工作台；原静态结果组件仍保留给其他内部引用。
+  redirect('/results', 'ResultList', '/zs', ALL_ROLES),
+
+  // 兼容旧入口的快捷别名（不产生循环重定向）。
+  redirect('/xs', 'StudentShortAlias', '/xsd', ['student']),
+  redirect('/js-home', 'TeacherHomeAlias', '/js', ['teacher']),
+  redirect('/admin', 'AdminRoot', '/gly', ['admin']),
+  redirect('/student', 'StudentRoot', '/xsd', ['student']),
+  redirect('/teacher', 'TeacherRoot', '/js', ['teacher']),
+
+  { path: '/:pathMatch(.*)*', name: 'NotFound', redirect: '/' }
 ]
 
-// 创建路由实例
 const router = createRouter({
   history: createWebHistory(),
-  routes
+  routes,
+  scrollBehavior: () => ({ top: 0 })
 })
 
-// 路由守卫
 router.beforeEach((to, from, next) => {
   const userStore = useUserStore()
   const isAuthenticated = userStore.checkAuth()
-  
-  // 设置页面标题
+  const role = userStore.userInfo.role
+
   document.title = to.meta.title ? `${to.meta.title} - 综测系统` : '综测系统'
-  
-  // 🔓 开发模式：允许访问登录页面，同时保留自动登录选项
+
   if (DISABLE_AUTH) {
-    // 如果访问登录页面或忘记密码页面，直接允许访问
     if (to.path === '/login' || to.path === '/forgot-password') {
       next()
       return
     }
-    
-    // 如果未认证且不是访问登录页面，提供自动登录选项
-    if (!isAuthenticated && to.path !== '/login' && to.path !== '/forgot-password') {
-      // 自动设置为管理员用户（可以访问所有页面）
+    if (!isAuthenticated) {
       userStore.login({
-        id: 'dev_admin',
-        username: 'dev_admin',
-        name: '开发模式',
-        role: 'admin',
-        roleName: '管理员'
+        id: 'dev_admin', username: 'dev_admin', name: '开发模式', role: 'admin', roleName: '管理员'
       }, 'dev-token')
-      
-      // 如果是根路径，重定向到管理员主页
       if (to.path === '/') {
-        next('/admin/dashboard')
+        next('/gly')
         return
       }
     }
-    
     next()
     return
   }
-  
-  // 🔒 生产模式：正常认证流程
-  
-  // 根路径重定向到对应角色的首页
+
   if (to.path === '/' && isAuthenticated) {
-    const role = userStore.userInfo.role
-    const roleRoutes = {
-      student: '/student/dashboard',
-      teacher: '/teacher/dashboard',
-      admin: '/admin/dashboard'
-    }
-    next(roleRoutes[role] || '/login')
+    next(getRoleHome(role))
     return
   }
-  
-  // 如果是登录页，已登录则跳转到对应的首页
+
   if (to.path === '/login' && isAuthenticated) {
-    const role = userStore.userInfo.role
-    const roleRoutes = {
-      student: '/student/dashboard',
-      teacher: '/teacher/dashboard',
-      admin: '/admin/dashboard'
-    }
-    next(roleRoutes[role] || '/')
+    next(getRoleHome(role))
     return
   }
-  
-  // 需要认证的页面，未登录则跳转到登录页
+
   if (to.meta.requiresAuth && !isAuthenticated) {
     ElMessage.warning('请先登录')
     next('/login')
     return
   }
-  
-  // 角色权限检查
-  if (to.meta.roles && isAuthenticated) {
-    const userRole = userStore.userInfo.role
-    if (!to.meta.roles.includes(userRole)) {
-      ElMessage.error('您没有权限访问此页面')
-      // 跳转回用户对应的首页
-      const roleRoutes = {
-        student: '/student/dashboard',
-        teacher: '/teacher/dashboard',
-        admin: '/admin/dashboard'
-      }
-      next(roleRoutes[userRole] || '/login')
-      return
-    }
+
+  if (to.meta.roles && isAuthenticated && !to.meta.roles.includes(role)) {
+    ElMessage.error('您没有权限访问此页面')
+    next('/403')
+    return
   }
-  
+
   next()
 })
 

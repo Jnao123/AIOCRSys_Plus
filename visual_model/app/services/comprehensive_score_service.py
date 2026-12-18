@@ -116,6 +116,15 @@ class ComprehensiveScoreService:
         )
         
         a_weighted, b_weighted, c_weighted, total_score = self._weighted(a_score, b_score, c_score, config)
+
+        existing = await ComprehensiveScore.filter(
+            student_id=student_id, semester=semester, academic_year=academic_year
+        ).first()
+        if existing and str(existing.source_type or "").startswith("zc_"):
+            return {
+                'success': False,
+                'message': '该学生综测结果已由综测工作台生成，旧接口不允许覆盖，请在新工作流中重算',
+            }
         
         comp_score, created = await ComprehensiveScore.update_or_create(
             student_id=student_id,
@@ -235,6 +244,19 @@ class ComprehensiveScoreService:
                 c_score = self._calculate_c_score_from_details(student_details)
                 
                 a_weighted, b_weighted, c_weighted, total_score = self._weighted(a_score, b_score, c_score, config)
+
+                existing = await ComprehensiveScore.filter(
+                    student_id=student.id, semester=semester, academic_year=academic_year
+                ).first()
+                if existing and str(existing.source_type or "").startswith("zc_"):
+                    results.append({
+                        'success': False,
+                        'student_id': student.id,
+                        'student_name': student.name,
+                        'message': '该学生综测结果已由综测工作台生成，旧接口不允许覆盖',
+                    })
+                    error_count += 1
+                    continue
                 
                 await ComprehensiveScore.update_or_create(
                     student_id=student.id,

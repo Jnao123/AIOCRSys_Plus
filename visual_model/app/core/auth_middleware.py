@@ -52,6 +52,30 @@ async def get_current_user(
             detail="无效的认证凭据",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    # 校验用户仍然存在且状态有效，避免账号被删除/禁用后旧令牌继续生效
+    from app.models.tortoise_models import User
+
+    user = await User.filter(username=token_data.username).first()
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="用户不存在或认证已失效",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="账号已被禁用，请联系管理员",
+        )
+    try:
+        token_data.role = UserRole(user.role)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="用户角色无效",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     
     return token_data
 

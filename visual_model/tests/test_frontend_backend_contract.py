@@ -9,10 +9,14 @@ from app.core.app_factory import create_app
 
 def test_frontend_service_routes_are_registered():
     app = create_app()
+    # FastAPI 0.141 的 app.routes 含延迟展开的 _IncludedRouter；
+    # OpenAPI 是框架统一展开后的完整路由清单，更适合接口契约校验。
+    schema = app.openapi()
     registered = {
-        (method, route.path)
-        for route in app.routes
-        for method in getattr(route, "methods", set())
+        (method.upper(), path)
+        for path, operations in schema["paths"].items()
+        for method in operations
+        if method.upper() in {"GET", "POST", "PUT", "PATCH", "DELETE"}
     }
 
     expected = {
@@ -28,8 +32,9 @@ def test_frontend_service_routes_are_registered():
     }
     assert expected <= registered
 
-    route_paths = [route.path for route in app.routes]
-    assert route_paths.index("/api/v1/teacher/students/export") < route_paths.index(
+    # 静态导出路径必须先于 /students/{student_id} 注册，避免被动态路由截获。
+    path_order = list(schema["paths"])
+    assert path_order.index("/api/v1/teacher/students/export") < path_order.index(
         "/api/v1/teacher/students/{student_id}"
     )
 

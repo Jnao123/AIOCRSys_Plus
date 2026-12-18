@@ -4,7 +4,7 @@
 综测成绩API路由
 """
 
-from fastapi import APIRouter, HTTPException, Query, Body
+from fastapi import APIRouter, HTTPException, Query, Body, Depends
 from fastapi.responses import JSONResponse
 from typing import Optional, List, Dict, Any
 from pydantic import BaseModel
@@ -14,6 +14,8 @@ from app.models.tortoise_models import (
     Student, Class, ComprehensiveScore, ComprehensiveScoreConfig, ScoreDetail
 )
 from app.core.logger import get_logger
+from app.core.auth_middleware import get_current_user, get_teacher_or_admin
+from app.models.auth import TokenData, UserRole
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/comprehensive-score", tags=["综测成绩"])
@@ -46,7 +48,8 @@ async def calculate_student_score(
     student_id: str,
     academic_year: str = Query(..., description="学年，如2024-2025"),
     semester: str = Query(..., description="学期，如1或2"),
-    config_id: Optional[int] = Query(None, description="配置ID")
+    config_id: Optional[int] = Query(None, description="配置ID"),
+    current_user: TokenData = Depends(get_teacher_or_admin),
 ):
     """计算单个学生的综测成绩"""
     service = get_comprehensive_score_service()
@@ -65,7 +68,8 @@ async def calculate_class_scores(
     class_id: str,
     academic_year: str = Query(..., description="学年"),
     semester: str = Query(..., description="学期"),
-    config_id: Optional[int] = Query(None, description="配置ID")
+    config_id: Optional[int] = Query(None, description="配置ID"),
+    current_user: TokenData = Depends(get_teacher_or_admin),
 ):
     """计算班级所有学生的综测成绩"""
     service = get_comprehensive_score_service()
@@ -80,9 +84,12 @@ async def calculate_class_scores(
 async def get_student_score(
     student_id: str,
     academic_year: str = Query(..., description="学年"),
-    semester: str = Query(..., description="学期")
+    semester: str = Query(..., description="学期"),
+    current_user: TokenData = Depends(get_current_user),
 ):
     """获取学生综测成绩"""
+    if current_user.role == UserRole.STUDENT and student_id != current_user.user_id:
+        raise HTTPException(status_code=403, detail="只能查看本人综测成绩")
     service = get_comprehensive_score_service()
     result = await service.get_student_score_details(student_id, academic_year, semester)
     
@@ -93,9 +100,15 @@ async def get_student_score(
 async def get_class_ranking(
     class_id: str,
     academic_year: str = Query(..., description="学年"),
-    semester: str = Query(..., description="学期")
+    semester: str = Query(..., description="学期"),
+    current_user=Depends(get_current_user),
 ):
-    """获取班级排名"""
+    """获取班级排名（登录用户；学生仅可查本班）"""
+    from app.models.auth import UserRole
+    if current_user.role == UserRole.STUDENT:
+        student = await Student.get_or_none(id=current_user.user_id)
+        if not student or student.class_name != class_id:
+            raise HTTPException(status_code=403, detail="只能查看本班排名")
     scores = await ComprehensiveScore.filter(
         student__class_name=class_id,
         academic_year=academic_year,
@@ -128,7 +141,10 @@ async def get_class_ranking(
 
 
 @router.post("/detail")
-async def add_score_detail(detail: ScoreDetailCreate):
+async def add_score_detail(
+    detail: ScoreDetailCreate,
+    current_user: TokenData = Depends(get_teacher_or_admin),
+):
     """添加加减分明细"""
     if detail.category_type not in ['A1', 'A2', 'A3', 'C1', 'C2', 'C3', 'C4']:
         raise HTTPException(status_code=400, detail="无效的类别类型")
@@ -153,7 +169,10 @@ async def add_score_detail(detail: ScoreDetailCreate):
 
 
 @router.delete("/detail/{detail_id}")
-async def delete_score_detail(detail_id: int):
+async def delete_score_detail(
+    detail_id: int,
+    current_user: TokenData = Depends(get_teacher_or_admin),
+):
     """删除加减分明细"""
     detail = await ScoreDetail.get_or_none(id=detail_id)
     if not detail:
@@ -164,7 +183,7 @@ async def delete_score_detail(detail_id: int):
 
 
 @router.get("/config/list")
-async def list_configs():
+async def list_configs(current_user: TokenData = Depends(get_current_user)):
     """获取综测配置列表"""
     configs = await ComprehensiveScoreConfig.filter(is_active=True).all()
     
@@ -184,7 +203,10 @@ async def list_configs():
 
 
 @router.post("/config")
-async def create_config(config: ConfigCreate):
+async def create_config(
+    config: ConfigCreate,
+    current_user: TokenData = Depends(get_teacher_or_admin),
+):
     """创建综测配置"""
     total_weight = config.a_weight + config.b_weight + config.c_weight
     if abs(total_weight - 100.0) > 0.01:
@@ -213,7 +235,11 @@ async def create_config(config: ConfigCreate):
 
 
 @router.put("/config/{config_id}")
-async def update_config(config_id: int, config: ConfigCreate):
+async def update_config(
+    config_id: int,
+    config: ConfigCreate,
+    current_user: TokenData = Depends(get_teacher_or_admin),
+):
     """更新综测配置"""
     existing = await ComprehensiveScoreConfig.get_or_none(id=config_id)
     if not existing:
@@ -240,7 +266,10 @@ async def update_config(config_id: int, config: ConfigCreate):
 
 
 @router.delete("/config/{config_id}")
-async def delete_config(config_id: int):
+async def delete_config(
+    config_id: int,
+    current_user: TokenData = Depends(get_teacher_or_admin),
+):
     """删除综测配置"""
     existing = await ComprehensiveScoreConfig.get_or_none(id=config_id)
     if not existing:
@@ -254,7 +283,7 @@ async def delete_config(config_id: int):
 
 
 @router.get("/classes")
-async def list_classes():
+async def list_classes(current_user: TokenData = Depends(get_current_user)):
     """获取班级列表"""
     classes = await Class.all()
     
@@ -274,7 +303,8 @@ async def list_classes():
 async def get_class_stats(
     class_id: str,
     academic_year: str = Query(..., description="学年"),
-    semester: str = Query(..., description="学期")
+    semester: str = Query(..., description="学期"),
+    current_user: TokenData = Depends(get_current_user),
 ):
     """获取班级统计信息"""
     scores = await ComprehensiveScore.filter(

@@ -2,7 +2,7 @@
   <div class="class-ranking">
     <div class="page-header">
       <el-breadcrumb separator="/">
-        <el-breadcrumb-item :to="{ path: '/teacher/dashboard' }">教师首页</el-breadcrumb-item>
+        <el-breadcrumb-item :to="{ path: '/js' }">教师首页</el-breadcrumb-item>
         <el-breadcrumb-item>班级学生排名</el-breadcrumb-item>
       </el-breadcrumb>
       <h1 class="page-title">班级学生排名</h1>

@@ -43,8 +43,10 @@ class DatabaseConnectionManager:
         Returns:
             bool: 初始化是否成功
         """
-        if self._initialized:
-            logger.debug("数据库连接已初始化，跳过重复初始化")
+        if self._initialized or Tortoise.apps:
+            # 测试夹具或其他启动路径可能已直接初始化 Tortoise。
+            self._initialized = True
+            logger.debug("检测到 Tortoise 已初始化，复用现有连接")
             return True
             
         try:
@@ -59,6 +61,7 @@ class DatabaseConnectionManager:
             
             # 生成数据库表结构
             await Tortoise.generate_schemas(safe=True)
+            await self._ensure_zc_alert_columns()
             
             self._initialized = True
             logger.info("数据库连接初始化成功")
@@ -83,6 +86,19 @@ class DatabaseConnectionManager:
         except Exception as e:
             logger.error(f"关闭数据库连接失败: {e}", exc_info=True)
     
+    async def _ensure_zc_alert_columns(self) -> None:
+        """safe=True 不会给旧表补列；仅执行可重复的 SQLite 增量列迁移。"""
+        try:
+            conn = Tortoise.get_connection("default")
+            rows = await conn.execute_query_dict("PRAGMA table_info(zc_alerts)")
+            if rows and "field_key" not in {row.get("name") for row in rows}:
+                await conn.execute_query(
+                    "ALTER TABLE zc_alerts ADD COLUMN field_key VARCHAR(50) NULL"
+                )
+                logger.info("已为 zc_alerts 补充 field_key 列")
+        except Exception as exc:
+            logger.warning(f"检查 zc_alerts.field_key 失败（不影响启动）: {exc}")
+
     async def _ensure_data_directory(self) -> None:
         """确保数据库文件目录存在"""
         db_path = self.db_url.replace("sqlite:///", "").replace("sqlite://", "")

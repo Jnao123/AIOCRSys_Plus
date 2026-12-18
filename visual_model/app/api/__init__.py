@@ -8,7 +8,7 @@ API路由模块
 
 from fastapi import APIRouter
 from app.api import upload, class_
-from app.api import auth, student, teacher, admin, license, ai, database, data_import, comprehensive_score, excel_fill, field_mapping, score_upload, certificate_upload, file_management
+from app.api import auth, student, teacher, admin, license, ai, database, data_import, comprehensive_score, excel_fill, field_mapping, score_upload, certificate_upload, file_management, zc
 from app.api.frontend_logs import router as frontend_logs_router
 from app.api.system_routes import router as system_router
 from app.api.system_routes import health_router
@@ -31,6 +31,8 @@ api_router.include_router(ai.router)
 api_router.include_router(data_import.router)
 
 api_router.include_router(comprehensive_score.router)
+
+api_router.include_router(zc.router)
 
 api_router.include_router(excel_fill.router)
 

@@ -7,7 +7,6 @@
 [![Python](https://img.shields.io/badge/Python-3.12+-blue.svg)](https://www.python.org/)
 [![Vue](https://img.shields.io/badge/Vue-3.x-green.svg)](https://vuejs.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.104+-teal.svg)](https://fastapi.tiangolo.com/)
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 </div>
 
@@ -52,7 +51,7 @@
 - ✅ PaddleOCR v5 最新版本集成
 - ✅ RAG智能问答系统
 - ✅ 多重身份业务管理
-- ✅ 完整的API测试覆盖 (209个测试用例)
+- ✅ 自动化测试覆盖（后端 `visual_model/tests/` 25 个测试文件 + 前端 Vitest 用例）
 - ✅ 系统设置持久化存储
 - ✅ AI对话历史记录功能
 - ✅ 会话管理功能
@@ -61,7 +60,8 @@
 - ✅ 向量切片策略优化（chunk_size=500, overlap=50）
 - ✅ 前端API接口补充（uploadMaterial, getMaterials）
 - ✅ **三者格式兼容性验证**（Excel、数据库、JSON）
-- ✅ **统一文档体系**（docs/系统架构与数据规范.md）
+- ✅ **综测工作台全流程**（成绩/综测导入、学生申报审核、规则引擎计算、公示申诉与导出）
+- ✅ **文档中心**（开发环境、端口配置、官方规则文档）
 
 ---
 
@@ -71,10 +71,10 @@
 
 | 文档名称 | 路径 | 说明 |
 |---------|------|------|
-| 系统架构与数据规范 | [docs/系统架构与数据规范.md](docs/系统架构与数据规范.md) | 完整的系统架构、数据结构、API接口、Excel模板和三者格式映射关系 |
-| RAG端到端业务系统PRD | [.trae/specs/rag-end-to-end-business-system/spec.md](.trae/specs/rag-end-to-end-business-system/spec.md) | 产品需求文档，包含功能需求和验收标准 |
-| RAG端到端业务系统实施计划 | [.trae/specs/rag-end-to-end-business-system/tasks.md](.trae/specs/rag-end-to-end-business-system/tasks.md) | 实施计划，包含任务分解和优先级 |
-| RAG端到端业务系统验证清单 | [.trae/specs/rag-end-to-end-business-system/checklist.md](.trae/specs/rag-end-to-end-business-system/checklist.md) | 验证清单，包含检查点和验收标准 |
+| 开发环境说明 | [docs/development_environment.md](docs/development_environment.md) | 后端/前端/RAG 开发环境与依赖安装说明 |
+| 端口配置说明 | [docs/port_configuration.md](docs/port_configuration.md) | 各服务端口与启动约定 |
+| 学院综合测评实施细则（官方） | [PaddleOCRRAG/data/rules/03、计算机学院综合测评实施细则（2025）.docx](PaddleOCRRAG/data/rules/03、计算机学院综合测评实施细则（2025）.docx) | 评分口径与计分表权威依据 |
+| 综测工作台接口与模板 | 见本文档「[综测工作台](#综测工作台-zc-工作流)」章节 | `/api/v1/zc/*` 接口、导入模板与公示申诉流程说明 |
 
 ### 📋 测试报告
 
@@ -86,7 +86,7 @@
 
 ### 📊 历史文档（已归档）
 
-以下文档已被整合到[系统架构与数据规范.md](docs/系统架构与数据规范.md)中，保留用于历史参考：
+以下历史字段映射与接口分析文档保留在项目根目录，供历史参考：
 
 - [01_数据库结构文档.md](01_数据库结构文档.md)
 - [02_Excel模板结构文档.md](02_Excel模板结构文档.md)
@@ -240,7 +240,7 @@ npm run dev
 ## 项目结构
 
 ```
-PaddleOCR/
+AIOCRsys/
 ├── .conda/                      # RAG项目虚拟环境 (Conda)
 ├── visual_model/                # 后端API服务 (FastAPI) - 端口 8001
 │   ├── venv/                    # Visual Model独立虚拟环境
@@ -279,12 +279,10 @@ PaddleOCR/
 │   │   └── store/               # 状态管理
 │   └── package.json             # Node依赖
 │
-├── tests/                       # 测试文件
-│   ├── test_api_integration.py  # API集成测试
-│   ├── test_rag.py              # RAG系统测试
-│   └── utils/                   # 测试工具
+├── tests/                       # 根目录辅助测试脚本
+├── visual_model/tests/          # 后端 pytest 测试（含 test_zc_rules.py / test_zc_api.py）
 │
-├── docs/                        # 文档目录
+├── docs/                        # 文档目录（development_environment.md / port_configuration.md）
 ├── .trae/                       # 规划文档目录
 ├── start.bat                    # 一键启动脚本
 ├── stop.bat                     # 一键停止脚本
@@ -491,6 +489,26 @@ http://localhost:5173/register 注册账号，然后返回登录页登录。
 
 ---
 
+## 综测工作台 (zc 工作流)
+
+新版综测主链路统一走 `/api/v1/zc/*`，旧 `/api/v1/comprehensive-score/*` 接口保留兼容但已加鉴权，且禁止覆盖 zc 工作流生成的结果。公开注册仅允许创建学生账号（需学号与已导入的学生档案姓名一致），教师/管理员账号由管理员创建。
+
+- 规则口径：`M = A×20% + B×70% + C×10%`；`A = max(0, A1+A2-A3)`，`A1≤30（含第二课堂基础分，满分20）`、`A2≤70`；`C = C1+C2+C3+C4`，各项上限 40/20/20/20。排名默认专业总排名（可按班级），M 降序、M 相同按 B 降序、并列同名次。
+- 导入模板：
+  - 成绩表：必填列 `学号`、`姓名`、`学分加权平均分`，可选 `班级/专业/年级/学院/总学分`。
+  - 综测表：必填列 `学号`、`姓名`、`学习成绩`，可选 `总排名`、`A1—基础分`、`A2—附加分`、`A3—扣罚分`、`C1~C4`、`第二课堂成绩`（用于 A1 基础分公式 `(平均分×80)×0.2`）等。
+- 主要接口：
+  - 规则与元数据：`GET /api/v1/zc/rules`、`GET /api/v1/zc/meta`
+  - 导入批次：`POST /api/v1/zc/import/grades`、`POST /api/v1/zc/import/components`、`GET /api/v1/zc/import/batches`
+  - 学生申报与教师审核：`POST/GET/DELETE /api/v1/zc/declarations`、`POST /api/v1/zc/declarations/{id}/review`
+  - 计算与告警：`POST /api/v1/zc/calculate`、`GET /api/v1/zc/results`、`GET /api/v1/zc/alerts`
+  - 公示与申诉：`POST /api/v1/zc/publicity/start`、`GET /api/v1/zc/publicity`、`GET /api/v1/zc/publicity/{id}/snapshot`、`POST /api/v1/zc/appeals`、`POST /api/v1/zc/appeals/{id}/handle`
+  - 导出：`GET /api/v1/zc/export`（21 列官方模板，含“学习成绩%”与加减分说明表）
+- 权限：导入、计算、审核、公示、导出仅教师/管理员；学生仅可查看本人结果、本班/全院公示快照（隐藏内部审计字段）并提交本人申诉。
+- C1 竞赛/论文/项目审核一律由服务端按官方计分表计算，教师需人工调整时必须显式开启 `override_score`。
+
+---
+
 ## 配置说明
 
 ### 数据源表格结构
@@ -499,7 +517,7 @@ http://localhost:5173/register 注册账号，然后返回登录页登录。
 
 | 列标 | 字段名 | 数据类型 | 说明 |
 |------|--------|---------|------|
-| A | 总排名 | Integer | 班级排名 |
+| A | 总排名 | Integer | 专业总排名（可切换班级总排名） |
 | B | 专业 | String | 专业名称 |
 | C | 班级 | String | 班级名称 |
 | D | 姓名 | String | 学生姓名 |
@@ -518,7 +536,7 @@ http://localhost:5173/register 注册账号，然后返回登录页登录。
 | Q | C4—创新创业实践项目 | Float | 创新创业加分 |
 | R | 素质拓展(C)总分 | Float | C类总分 |
 | S | 素质拓展(C)总分10% | Float | C类加权分(10%) |
-| T | 综合测评总成绩8% | Float | 最终综测成绩 |
+| T | 综合测评总成绩 | Float | 最终综测成绩 M = A×20% + B×70% + C×10% |
 | U | 学生签字 | String | 学生签字确认 |
 
 #### 加减分说明表（辅助表）
@@ -559,10 +577,17 @@ http://localhost:5173/register 注册账号，然后返回登录页登录。
 
 ### Visual Model 配置
 
+生产环境请通过 `visual_model/.env` 或环境变量配置 `JWT_SECRET_KEY`（未配置时进程启动会生成随机临时密钥并输出告警，重启后旧令牌失效）：
+
+```env
+# visual_model/.env
+JWT_SECRET_KEY=请替换为足够长的随机字符串
+# ALLOWED_ORIGINS=http://localhost:5173,http://192.168.1.10:5173
+```
+
 ```python
-# visual_model/config.py
+# visual_model/config.py 默认值（可由上述环境变量覆盖）
 DATABASE_URL = "sqlite://data/database.db"
-JWT_SECRET_KEY = "your-secret-key"
 JWT_EXPIRATION_HOURS = 24
 
 # OCR配置
@@ -726,7 +751,7 @@ python -m pytest tests/test_comprehensive_score_api.py -v
 1. **字段映射类** (`FieldMapping`): 定义了JSON到数据库、JSON到Excel的字段映射关系
 2. **数据验证类** (`DataValidator`): 实现了数据验证、类型转换、格式转换功能
 3. **测试覆盖**: 14个测试用例验证三者格式兼容性
-4. **统一文档**: [docs/系统架构与数据规范.md](docs/系统架构与数据规范.md) 详细说明了三者映射关系
+4. **配套文档**: [04_三者字段映射关系表.md](04_三者字段映射关系表.md) 与 [docs/development_environment.md](docs/development_environment.md) 提供字段映射与运行环境说明
 
 ---
 

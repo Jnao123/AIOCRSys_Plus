@@ -52,6 +52,8 @@ def create_error_response(
         "success": False,
         "error_code": error_code,
         "error_message": error_message,
+        # 兼容历史客户端与既有测试对 detail 字段的依赖
+        "detail": error_message,
         "trace_id": trace_id,
         "timestamp": datetime.now().isoformat()
     }

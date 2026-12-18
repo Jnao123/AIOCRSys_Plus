@@ -13,7 +13,11 @@ import {
   DataLine,
   Monitor,
   Key,
-  TrophyBase
+  TrophyBase,
+  DocumentChecked,
+  Bell,
+  ChatDotRound,
+  Files
 } from '@element-plus/icons-vue'
 
 defineProps({
@@ -27,33 +31,51 @@ const userStore = useUserStore()
 
 const menuItems = {
   student: [
-    { index: '/student/dashboard', title: '首页', icon: HomeFilled },
-    { index: '/upload/material', title: '材料上传', icon: Upload },
-    { index: '/analysis/material', title: '材料分析', icon: DataAnalysis },
-    { index: '/results', title: '结果列表', icon: List }
+    { index: '/xsd', title: '首页', icon: HomeFilled },
+    { index: '/zs', title: '综测结果', icon: TrophyBase },
+    { index: '/sb', title: '项目申报', icon: DocumentChecked },
+    { index: '/gs', title: '公示申诉', icon: ChatDotRound },
+    { index: '/clsc', title: '材料上传', icon: Upload },
+    { index: '/analysis/material', title: '材料分析', icon: DataAnalysis }
   ],
   teacher: [
-    { index: '/teacher/dashboard', title: '首页', icon: HomeFilled },
+    { index: '/js', title: '首页', icon: HomeFilled },
+    { index: '/zs', title: '综测工作台', icon: TrophyBase },
+    { index: '/cjdr', title: '数据导入', icon: Files },
+    { index: '/sb', title: '申报审核', icon: DocumentChecked },
+    { index: '/gj', title: '异常告警', icon: Bell },
+    { index: '/gs', title: '公示申诉', icon: ChatDotRound },
     { index: '/upload/score', title: '成绩上传', icon: Upload },
     { index: '/teacher/students', title: '学生列表', icon: User },
     { index: '/analysis/score', title: '成绩分析', icon: DataAnalysis },
     { index: '/teacher/visualization', title: '成绩可视化', icon: DataLine },
-    { index: '/teacher/ranking', title: '班级排名', icon: TrophyBase },
-    { index: '/results', title: '结果列表', icon: List }
+    { index: '/teacher/ranking', title: '班级排名', icon: List }
   ],
   admin: [
-    { index: '/admin/dashboard', title: '首页', icon: HomeFilled },
+    { index: '/gly', title: '首页', icon: HomeFilled },
+    { index: '/zs', title: '综测工作台', icon: TrophyBase },
+    { index: '/cjdr', title: '数据导入', icon: Files },
+    { index: '/sb', title: '申报审核', icon: DocumentChecked },
+    { index: '/gj', title: '异常告警', icon: Bell },
+    { index: '/gs', title: '公示申诉', icon: ChatDotRound },
     { index: '/upload/rule', title: '规则上传', icon: Upload },
     { index: '/admin/comprehensive-score-config', title: '综测配置', icon: Setting },
     { index: '/admin/database', title: '数据库管理', icon: Management },
     { index: '/admin/license', title: '授权码管理', icon: Key },
-    { index: '/admin/system-monitor', title: '系统监控', icon: Monitor },
-    { index: '/results', title: '结果列表', icon: List }
+    { index: '/admin/system-monitor', title: '系统监控', icon: Monitor }
   ]
 }
 
 const currentMenuItems = computed(() => menuItems[userStore.userInfo.role] || [])
-const activeMenu = computed(() => route.path)
+// 详情子路径、旧地址重定向和查询参数都应保持对应菜单高亮。
+const activeMenu = computed(() => {
+  const explicit = route.meta?.menu
+  if (explicit && currentMenuItems.value.some(item => item.index === explicit)) return explicit
+  const match = currentMenuItems.value
+    .filter(item => route.path === item.index || route.path.startsWith(`${item.index}/`))
+    .sort((a, b) => b.index.length - a.index.length)[0]
+  return match?.index || route.path
+})
 
 const handleSelect = (index) => {
   router.push(index)
